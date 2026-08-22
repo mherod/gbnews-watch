@@ -1271,6 +1271,24 @@ body {
   }
 }
 
+/* Retweet-style attribution: later posters of an identical dispatch. */
+.echoes {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-top: 7px;
+  font-family: "Playfair Display", Georgia, serif;
+  font-style: italic;
+  font-weight: 600;
+  font-size: var(--fs-meta);
+  color: var(--ink-soft);
+}
+
+.echoes__mark {
+  font-style: normal;
+  color: var(--gilt);
+}
+
 .comment__foot {
   display: flex;
   gap: 14px;

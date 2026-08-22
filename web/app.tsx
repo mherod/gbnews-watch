@@ -27,6 +27,7 @@ import {
   type TopicMemory,
 } from "../src/memory";
 import { entityPattern, registerPresenterEntities } from "../src/entities";
+import { collapseEchoes } from "../src/echoes";
 import { Constellation } from "./constellation";
 import { UnionJack } from "./union-jack";
 import { UnionJackBackdrop } from "./union-jack-backdrop";
@@ -468,6 +469,10 @@ interface CommentView extends WireComment {
   parentQuote?: string;
   /** Set when this author has been posting frequently. */
   chatty?: { count: number; windowMin: number };
+  /** Accounts that posted this identical message after the original author. */
+  echoes?: { uuid: string; author: string; timeMs: number; timeLabel: string }[];
+  /** Feed position: when this card last happened — original post or latest echo. */
+  bumpAt: number;
 }
 
 // A regex over the whole sentiment lexicon, built once.
@@ -624,6 +629,8 @@ function CommentBody({ text, terms, termsKey, filterLower, onTerm, hostRe, exHos
   );
 }
 
+const echoList = new Intl.ListFormat("en-GB", { style: "long", type: "conjunction" });
+
 const Comment = memo(function Comment({ c, terms, termsKey, filterLower, onTerm, hostRe, exHostRe, filterRe }: {
   c: CommentView;
   terms: readonly HlTerm[];
@@ -722,6 +729,16 @@ const Comment = memo(function Comment({ c, terms, termsKey, filterLower, onTerm,
           exHostRe={exHostRe}
           filterRe={filterRe}
         />
+
+        {c.echoes && c.echoes.length > 0 && (
+          <p
+            className="echoes"
+            title={c.echoes.map((e) => `${e.author} · ${e.timeLabel}`).join("\n")}
+          >
+            <span className="echoes__mark" aria-hidden="true">⇄</span>
+            Word for word by {echoList.format(c.echoes.map((e) => e.author))} · {c.echoes[0]!.timeLabel}
+          </p>
+        )}
 
         <div className="comment__foot">
           <span
@@ -1341,7 +1358,7 @@ function App() {
     }
 
     const byUuid = new Map(comments.map((c) => [c.uuid, c]));
-    return comments.map((c) => {
+    const base = comments.map((c) => {
       const timeMs = new Date(c.postedAt).getTime();
       let parentQuote: string | undefined;
       if (c.kind === "reply") {
@@ -1356,6 +1373,13 @@ function App() {
         chatty: chattyByAuthor.get(c.author),
       };
     });
+    // Identical long messages from different accounts fold into one card —
+    // the earliest poster keeps authorship, later posters become "echoed by".
+    return collapseEchoes(base).map((v) =>
+      v.echoes && v.echoes.length > 0
+        ? { ...v, echoes: v.echoes.map((e) => ({ ...e, timeLabel: relativeTime(e.timeMs, now) })) }
+        : { ...v, echoes: undefined },
+    );
   }, [comments, now]);
 
   const filtered = useMemo(() => {
@@ -1366,7 +1390,11 @@ function App() {
     }
     const re = termRegex(filter, filterPattern);
     return views.filter(
-      (v) => re.test(v.body) || re.test(v.author) || (v.replyingTo ? re.test(v.replyingTo) : false),
+      (v) =>
+        re.test(v.body) ||
+        re.test(v.author) ||
+        (v.replyingTo ? re.test(v.replyingTo) : false) ||
+        (v.echoes?.some((e) => re.test(e.author)) ?? false),
     );
   }, [views, filter, filterPattern]);
 
@@ -1381,7 +1409,8 @@ function App() {
       | { kind: "comment"; at: number; c: CommentView }
       | { kind: "handover"; at: number; title: string; presenter?: string };
     const oldest = filtered.length > 0 ? filtered[filtered.length - 1]!.timeMs : Infinity;
-    const cs: FeedItem[] = filtered.map((c) => ({ kind: "comment", at: c.timeMs, c }));
+    // bumpAt, not timeMs: a card someone just echoed resurfaces like a retweet.
+    const cs: FeedItem[] = filtered.map((c) => ({ kind: "comment", at: c.bumpAt, c }));
     const hs: FeedItem[] = handovers
       .filter((h) => h.at >= oldest)
       .map((h) => ({ kind: "handover", at: h.at, title: h.title, presenter: h.presenter }));
