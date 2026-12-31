@@ -17,8 +17,9 @@
  */
 
 import { scoreText } from "./sentiment";
-import { normalize, STOPWORDS, termRegex, type Trend } from "./trending";
-import { matchEntityAt } from "./entities";
+import { normalize, STOPWORDS, termRegex, TOPIC_TOKEN, type Trend } from "./trending";
+import { canonicalTopic, entityPattern, matchEntityAt } from "./entities";
+import type { ProgrammeHints } from "./programme-hints";
 import type { TopicGraph, TopicNode, TopicLink } from "./graph";
 
 export interface MemoryNode {
@@ -123,6 +124,8 @@ export interface MemoryOptions {
    * picture of which broadcasts provoke which arguments.
    */
   onAir?: string;
+  /** Scope short forms and attribution to the slot that supplied them. */
+  programme?: ProgrammeHints;
 }
 
 const HALF_LIFE_MS = 45 * 60_000;
@@ -250,7 +253,12 @@ export function reinforceMemory(
 
   const maxSeen = opts.maxSeen ?? MAX_SEEN;
   const seen = new Set(mem.seen);
-  const matchers = trends.map((t) => ({ label: t.word, re: termRegex(t.word, t.pattern) }));
+  const matchers = trends.map(t => {
+    const label = canonicalTopic(t.word);
+    const re = termRegex(label, t.pattern ?? entityPattern(label));
+    const outside = opts.programme?.cues.has(label) ? termRegex(label, entityPattern(label)) : re;
+    return { label, re, outside };
+  });
 
   const knownBodies = new Set((mem.bodies ??= []));
   const knownVoices = new Set((mem.voices ??= []));
@@ -260,7 +268,9 @@ export function reinforceMemory(
     seen.add(c.id);
     mem.seen.push(c.id);
 
-    const hits = matchers.filter((m) => m.re.test(c.body)).map((m) => m.label);
+    const posted = Date.parse(c.postedAt);
+    const during = !opts.programme || (opts.programme.start <= posted && posted < opts.programme.end);
+    const hits = matchers.filter(m => (during ? m.re : m.outside).test(c.body)).map(m => m.label);
     if (hits.length === 0) continue;
     const mood = scoreText(c.body);
 
@@ -321,7 +331,7 @@ export function reinforceMemory(
       steps.set(id, Math.min(steps.get(id) ?? 1, step));
       node.weight += step;
       node.lastSeen = now;
-      if (opts.onAir) bumpOnAir(node, opts.onAir, step);
+      if (during && opts.onAir) bumpOnAir(node, opts.onAir, step);
       if (mood !== null) {
         node.sentSum += mood * step;
         node.sentCount += step;
@@ -454,10 +464,6 @@ function foldTypo(mem: TopicMemory, id: string): string | null {
   return best?.id ?? null;
 }
 
-// Mirrors trending's TOKEN, standalone digit runs included — without them
-// "Channel 4" and "Channel 5" both reduce to {channel} and the consolidation
-// machinery would happily merge two broadcasters into one disc.
-const WORD = /[\p{L}][\p{L}\p{N}'']*|(?<![\p{L}\p{N}])\p{N}+(?![\p{L}\p{N}])/gu;
 const PURE_DIGITS = /^\p{N}{1,4}$/u;
 
 /** The content words a topic is really made of — casing, possessives, plurals
@@ -465,7 +471,7 @@ const PURE_DIGITS = /^\p{N}{1,4}$/u;
  *  Digit stems survive the length gate: the "4" IS what tells topics apart. */
 function topicTokens(label: string): Set<string> {
   const out = new Set<string>();
-  for (const m of label.matchAll(WORD)) {
+  for (const m of label.matchAll(TOPIC_TOKEN)) {
     const stem = normalize(m[0]);
     if ((stem.length >= 3 || PURE_DIGITS.test(stem)) && !STOPWORDS.has(stem)) out.add(stem);
   }
@@ -474,7 +480,7 @@ function topicTokens(label: string): Set<string> {
 
 /** Display form: drop a trailing possessive so a chip reads "Andy Burnham". */
 function prettyLabel(label: string): string {
-  return label.replace(/['']s$/, "");
+  return label.replace(/['’]s$/i, "");
 }
 
 /**
@@ -550,6 +556,7 @@ const isSubset = (a: Set<string>, b: Set<string>) => [...a].every((t) => b.has(t
  * already counted under "Burnham" too, so adding them would double count.
  */
 export function consolidateMemory(mem: TopicMemory, opts: MemoryOptions = {}): TopicMemory {
+  mergeAliases(mem);
   const ids = Object.keys(mem.nodes);
   if (ids.length < 2) return mem;
 
@@ -585,7 +592,32 @@ export function consolidateMemory(mem: TopicMemory, opts: MemoryOptions = {}): T
     }
     if (best !== null) target.set(a, best);
   }
-  if (target.size === 0) return pairKnownPhrases(mem, opts);
+  mergeNodes(mem, target);
+  return pairKnownPhrases(mem, opts);
+}
+
+/** Migrate known spellings even if the proper billing hasn't trended yet.
+ * Reuse normal node consolidation so aliases carry their links and history. */
+function mergeAliases(mem: TopicMemory) {
+  const target = new Map<string, string>();
+  for (const [id, node] of Object.entries(mem.nodes)) {
+    const label = canonicalTopic(id);
+    if (label === id) continue;
+    const key = label.toLowerCase();
+    if (id !== key) {
+      target.set(id, key);
+      if (!mem.nodes[key]) {
+        mem.nodes[key] = node;
+        delete mem.nodes[id];
+      }
+    }
+    mem.nodes[key]!.label = label;
+  }
+  mergeNodes(mem, target);
+}
+
+function mergeNodes(mem: TopicMemory, target: Map<string, string>) {
+  if (!target.size) return;
 
   // Follow chains ("burnham" → "andy burnham" → "andy burnham speech") to the
   // final survivor, guarding against a cycle the ranking should already prevent.
@@ -638,7 +670,6 @@ export function consolidateMemory(mem: TopicMemory, opts: MemoryOptions = {}): T
       : edge;
   }
 
-  return pairKnownPhrases(mem, opts);
 }
 
 /**
@@ -767,7 +798,7 @@ export function memoryToGraph(
 
   const nodes: TopicNode[] = ranked.map(([id, n]) => ({
     id,
-    label: n.label ?? id,
+    label: prettyLabel(n.label ?? id),
     voices: Math.max(1, n.authors?.length ?? 1),
     mentions: Math.round(n.weight),
     sentiment: n.sentCount >= 0.5 ? n.sentSum / n.sentCount : null,
@@ -822,13 +853,24 @@ const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
  */
 export function canonicalizeTrends(mem: TopicMemory, trends: readonly Trend[]): Trend[] {
   const ids = Object.keys(mem.nodes);
-  if (ids.length === 0 || trends.length === 0) return [...trends];
+  if (trends.length === 0) return [];
 
   const nodeTokens = new Map(ids.map((id) => [id, topicTokens(mem.nodes[id]!.label ?? id)]));
   const byNode = new Map<string, Trend>();
   const out: Trend[] = [];
 
   for (const t of trends) {
+    const billing = canonicalTopic(t.word.toLowerCase());
+    if (billing !== t.word.toLowerCase()) {
+      out.push({ ...t, word: billing, pattern: entityPattern(billing) });
+      continue;
+    }
+    // A recognised entity or programme phrase is already a complete
+    // identity. A longer remembered greeting cannot supply a better label.
+    if (t.hint === "Presenter" || t.hint === "Programme title" || entityPattern(t.word)) {
+      out.push(t);
+      continue;
+    }
     const tt = topicTokens(t.word);
     let best: string | null = null;
     if (tt.size > 0) {
@@ -913,7 +955,7 @@ export function deserializeMemory(raw: string | null, now: number): TopicMemory 
   try {
     const parsed = JSON.parse(raw) as Partial<TopicMemory>;
     if (!parsed || typeof parsed !== "object" || !parsed.nodes || !parsed.edges) return emptyMemory(now);
-    return {
+    const mem = {
       nodes: parsed.nodes,
       edges: parsed.edges,
       seen: Array.isArray(parsed.seen) ? parsed.seen : [],
@@ -921,6 +963,8 @@ export function deserializeMemory(raw: string | null, now: number): TopicMemory 
       voices: Array.isArray(parsed.voices) ? parsed.voices : [],
       decayedAt: typeof parsed.decayedAt === "number" ? parsed.decayedAt : now,
     };
+    mergeAliases(mem);
+    return mem;
   } catch {
     return emptyMemory(now);
   }

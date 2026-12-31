@@ -148,6 +148,19 @@ test("never surfaces stopwords", () => {
   expect(trends.every((t) => !["they", "are", "here", "now"].includes(t.word.toLowerCase()))).toBe(true);
 });
 
+test("reaction words, stemmed stopwords and contractions stay out of trends", () => {
+  const lines = fromMany("Such love. Always next. We're funny. We’re lovely. Cheers guys! I’ll, you'll, she'd.", 3);
+  expect(computeTrends(lines, NOW)).toEqual([]);
+  expect(normalize("news")).not.toBe(normalize("new"));
+});
+
+test("a possessive and an unquoted name share a clean, filterable label", () => {
+  const lines = [c("Dougie’s", { author: "a" }), c("‘Dougie’", { author: "b" }), c("Dougie", { author: "c" })];
+  const [topic] = computeTrends(lines, NOW);
+  expect(topic).toMatchObject({ recent: 3, word: "Dougie" });
+  expect(lines.every(c => termRegex(topic!.word, topic!.pattern).test(c.body))).toBe(true);
+});
+
 test("backfills toward the minimum from single-mention terms", () => {
   const trends = computeTrends(
     [c("alpha", { author: "a" }), c("bravo", { author: "b" }), c("charlie", { author: "c" })],
@@ -602,6 +615,18 @@ test("merges party aliases into one canonical chip carrying the combined count",
   expect(con[0]!.recent).toBe(3); // Tory + Tories + Conservative all counted
   expect(con[0]!.pattern).toContain("tory"); // alias-aware highlight/filter
   expect(trends.some((t) => t.word.toLowerCase() === "tory")).toBe(false); // no bare alias chip
+});
+
+test("Cristo and Christo count once per comment and filter as one presenter", () => {
+  const forms = ["Cristo", "Christo", "CRISTO", "Christo's", "Cristo’s", "Christo Foufas", "Christos", "Cristo or Christo"];
+  const trends = computeTrends(forms.map((s, i) => c(s, { author: String(i) })), NOW);
+  const presenter = trends.find(t => t.word === "Cristo Foufas")!;
+  expect(presenter.recent).toBe(forms.length);
+  expect(presenter.authors).toBe(forms.length);
+  expect(trends.filter(t => /ch?risto/i.test(t.word))).toHaveLength(1);
+  const re = termRegex(presenter.word, presenter.pattern);
+  for (const spelling of forms) expect(re.test(spelling)).toBe(true);
+  for (const other of ["Christopher Hope", "Patrick Christys", "Cristobal", "Christology"]) expect(re.test(other)).toBe(false);
 });
 
 test("a lowercase ambiguous alias does not conjure an entity", () => {

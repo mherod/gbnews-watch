@@ -31,35 +31,33 @@ someone hits send.
 | `/ws` | websocket — a snapshot on connect, then one message per comment |
 | `/api/health` | buffered count, comments/min, upstream state, connected tabs |
 | `/api/schedule` | the broadcast grid, plus the programme on air right now |
+| `/api/threads/:id?from=<cursor>` | a page of visible replies to a comment, plus an optional cursor for the next page |
 | `/api/room` | the shared topic memory — every visitor renders this same graph |
 | `/api/corpus` | news-cycle vocabulary from the site's RSS, used only to weight topic detection |
 
 ## The feed
 
-What the browser shows, top to bottom:
-
-- **The Room** — a live force-directed map of what the comments are arguing
-  about, drawn to canvas. Each topic is a body of mass: bigger the more it has
-  been dominating lately, redder as the comments mentioning it turn angry,
-  greener as they warm up — and tethered to another topic when the two are
-  argued in the same breath. Which grievances travel as a pair is the shape
-  worth watching. Click a body to filter the feed to it.
-- **Trend chips** — words and phrases surging in the stream, rising/falling
-  arrows included. Click one to filter; the **Conservative** chip also catches
-  "Tory". When nothing has caught on with more than one person, the row admits
-  "· quiet" rather than inventing news.
-- **The mood** — a rough temperature taken from words and emoji: *heated*,
-  *grumbly*, *mixed*, *warm* or *buzzing*, with the split shown when the room
-  genuinely disagrees ("60% 🔥 · 40% 🙂").
-- **Top emoji** — the last five minutes' emoji leaderboard, one-offs ignored.
-  Click one to filter to the comments carrying it.
-- **On air now** — the current programme from the scraped schedule, so a surge
-  can be attributed to whoever provoked it.
-- **The feed itself** — newest-first under a 90-second activity sparkline,
-  with a rate meter that counts when comments were *posted* rather than when
-  they arrived (a replayed backfill must not read as a 40-comment rush),
-  replies quoting the comment they answer, and frequent posters flagged once
-  they manage three comments in five minutes.
+- **On air** shows the current and next programmes in UK time. Select the
+  times to open the guide that supplied them.
+- **Trending** shows topics mentioned by at least two accounts. A TV icon
+  means the programme title or description helped rank the topic. A microphone
+  marks a presenter match. Select a topic or emoji to filter the conversation.
+  The URL keeps the selection so you can share a filtered view.
+- **Conversation** orders threads by the newest live reply. Each thread shows
+  the original and a recent reply, or the replies that match the filter.
+  Expand it to read older replies in order. Select a quoted reply to find its
+  parent. Scrolling down or opening a thread holds your place as comments
+  arrive. The button beside the live indicator resumes the feed.
+- **Related topics** prioritise mentions in the same comment, then in the
+  same thread. A link learned earlier can suggest a topic only when the
+  current feed has something to show for it.
+- **Room pulse** measures posting rate using the time each comment was
+  written and estimates mood from words and emoji. The sparkline covers 90
+  seconds. Fetching older replies leaves these figures unchanged.
+- **The Taproom** gives each topic a steady position. Size reflects sustained
+  discussion, colour reflects sentiment, and lines connect topics mentioned
+  together. Select a topic with the keyboard or pointer to filter the feed.
+  On small screens switch between **Feed** and **Taproom**.
 
 ## Configuration
 
@@ -176,7 +174,9 @@ behind a reverse proxy is the whole deployment.
 | `src/viafoura.ts` | REST client — comments, replies, user lookups, container resolution |
 | `src/realtime.ts` | the websocket subscription and its reconnect loop |
 | `src/stream.ts` | merges both sources into one de-duplicated stream |
-| `src/schedule.ts` | the broadcast schedule, scraped from the `/watch/schedule` page |
+| `src/thread-context.ts` | bounded cache of public original comments and immediate parents |
+| `src/schedule.ts`, `src/tv-listings.ts`, `src/airtime.ts` | TV listings, channel metadata and programme boundaries |
+| `src/programme-hints.ts` | temporary aliases and vocabulary for the current programme |
 | `src/trending.ts` | words and phrases surging against their own prior |
 | `src/entities.ts` | curated entity aliases — "Tory"/"Tories" → **Conservative** |
 | `src/sentiment.ts` | the room's temperature, AFINN-style, tuned to this audience |
@@ -187,7 +187,7 @@ behind a reverse proxy is the whole deployment.
 | `src/room-store.ts` | where the memory sleeps: Upstash REST, Redis, or a file |
 | `src/wire.ts` | the websocket message types both ends agree on |
 | `src/app-server.ts` | serves the UI, fans the stream out, runs the learning tick |
-| `web/` | the React frontend; `constellation.tsx` draws The Room |
+| `web/` | React frontend with conversation threads, related topics and the Taproom map |
 | `server.ts` | production entrypoint — what Vercel detects and runs |
 | `dev.ts` | dev entrypoint — Bun HTML import, HMR |
 | `bundle-frontend.ts` | inlines the built frontend for serverless (`bun run build`) |
@@ -230,6 +230,9 @@ under `--transport poll`:
 - `GET https://livecomments.viafoura.co/v4/livecomments/{section}/{container}/comments?limit&sorted_by=newest`
   — newest-first page of top-level comments.
 - `GET .../comments/{thread_uuid}?limit` — replies belonging to one thread.
+- `GET .../selection?uuids=...` — missing originals and immediate parents.
+  The web stream attaches those as context after checking visibility and
+  thread membership. A lookup failure still lets the live reply through.
 - `GET https://iam.viafoura.co/v3/sections/{section}/users/{actor_uuid}` — display
   names, which comments carry only as `actor_uuid`.
 
@@ -243,12 +246,20 @@ Measured on the live feed: socket median **398 ms** behind the posted timestamp,
 
 ### Topic detection
 
-The trend chips and The Room share one pipeline of pure functions:
+The browser and the server use the same topic detector.
 
 - **`trending.ts`** scores words and two-word phrases by how hard they surge
   against their own prior, and requires breadth across distinct authors — one
   person cannot manufacture a trend, however hard they post. Engagement counts
   too: a liked, replied-to comment lifts the words it uses.
+- **`programme-hints.ts`** recognises short titles, initials and unambiguous
+  presenter first names for the duration of the programme. It compares each
+  synopsis with other distinct descriptions to exclude common wording. An
+  adjacent pair of title words can support a longer phrase such as "Happy
+  New Year". The title can increase a score by 25%, a presenter by 20%, or
+  distinctive description words by 10%. Only the strongest applicable
+  signal counts. Two accounts must mention the topic during the slot.
+  The guide supplies no extra mentions and requires no external model.
 - **`entities.ts`** merges aliases into one canonical topic and carries the
   disambiguation this particular corpus demands: `UN` only counts when
   capitalised, because the audience writes "wrong'un" considerably more often
@@ -267,7 +278,7 @@ The stopword list keeps a dedicated section for the debris left when a
 non-standard apostrophe splits a contraction — `doesn`, `didn`, `wouldn` —
 which is as close as this repo comes to a style guide for its input.
 
-### The Room's memory
+### The Taproom's memory
 
 The map is not a per-tab visualisation. It is one shared memory, learned
 server-side on an 8-second tick from every comment the server sees, whether or
@@ -283,10 +294,9 @@ with distinct voices as a floor. Voices are counted as distinct commenter ids,
 capped at sixteen, because a running total would credit the same commenter on
 every batch and turn one obsessive into a crowd.
 
-Each topic also accumulates which programmes it was argued under, attributed at
-learning time against whatever the schedule says is on air, decayed like
-everything else, and capped at six programmes — a topic that outlives six
-programmes has stopped being *about* any of them.
+The server attributes a comment to the current broadcast only when its
+posting time falls within that slot. Each topic retains up to six programme
+associations, which decay alongside its other links.
 
 With a store configured (see Configuration) the memory survives process death:
 hydrated once at boot, snapshotted after every tick. The snapshot keeps the
@@ -295,11 +305,18 @@ and the decay clock, so downtime ages the graph exactly as elapsed time should.
 
 ### The broadcast schedule
 
-There is no public schedule JSON endpoint. The `/watch/schedule` page ships the
-complete multi-week grid inline as `window.schedule_response = [...]` and its
-date picker only filters that array client-side — confirmed with a full network
-capture (no schedule XHR on load or on date change). `src/schedule.ts` fetches
-the page, extracts that array, and normalises it.
+[TVWeek](https://www.tvweek.co.uk/channels/gb-news/) supplies the television
+start and end times. The parser reads epoch seconds from each listing. This
+keeps an evening special on air through midnight even if a new day's guide
+starts at breakfast. The server keeps unexpired cached listings during a
+guide outage. Both server and browser include the start and exclude the end
+of each slot, skipping zero-duration continuity entries.
+
+[GB News](https://www.gbnews.com/watch/schedule) supplies presenter names,
+descriptions and the wider schedule. The server attaches metadata only when
+the titles match and the airtimes overlap. It clips other GB News slots to
+the gaps in TV coverage. The page embeds a multi-week grid in
+`window.schedule_response`.
 
 The array is a JavaScript literal, **not JSON**: strings are single-quoted
 until a value contains an apostrophe, then that one string is double-quoted

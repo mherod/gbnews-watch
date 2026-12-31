@@ -442,6 +442,39 @@ test("a folded typo contributes its edges to the topic it joined", () => {
   expect(mem.edges[edgeKey("labout", "migrants")]).toBeUndefined();
 });
 
+test("restoring presenter aliases unifies the voices and redirects related topics without self-links", () => {
+  const old = emptyMemory(NOW);
+  for (const label of ["Love Cristo", "Christos", "Christo", "Cristo Foufas", "BBC"]) {
+    old.nodes[label.toLowerCase()] = {
+      label, weight: 3, authors: [label], sentSum: 1, sentCount: 1, lastSeen: NOW, onAir: { Special: 1 },
+    };
+  }
+  old.edges[edgeKey("christo", "bbc")] = { weight: 4, lastSeen: NOW };
+  old.edges[edgeKey("love cristo", "christos")] = { weight: 1, lastSeen: NOW };
+  const restored = deserializeMemory(serializeMemory(old), NOW);
+  expect(Object.keys(restored.nodes).sort()).toEqual(["bbc", "cristo foufas"]);
+  const host = restored.nodes["cristo foufas"]!;
+  expect(host.label).toBe("Cristo Foufas");
+  expect(host.authors).toHaveLength(4);
+  // The same broadcast may have been counted under all four spellings.
+  expect(host.onAir?.Special).toBe(1);
+  expect(host.weight).toBe(3);
+  expect(Object.keys(restored.edges)).toEqual([edgeKey("bbc", "cristo foufas")]);
+  expect(deserializeMemory(serializeMemory(restored), NOW)).toEqual(restored);
+  const trends = canonicalizeTrends(restored, [t("Cristo"), t("Christo")]);
+  expect(trends).toHaveLength(1);
+  expect(trends[0]?.word).toBe("Cristo Foufas");
+});
+
+test("a lone old spelling migrates before a full-name topic exists", () => {
+  const old = emptyMemory(NOW);
+  old.nodes.christo = { label: "Christo", weight: 2, authors: ["a"], sentSum: 0, sentCount: 0, lastSeen: NOW };
+  const restored = deserializeMemory(serializeMemory(old), NOW);
+  reinforceMemory(restored, [c("1", "Cristo and Christo", "b")], [t("Cristo"), t("Christo")], NOW);
+  expect(Object.keys(restored.nodes)).toEqual(["cristo foufas"]);
+  expect(restored.nodes["cristo foufas"]?.weight).toBe(3);
+});
+
 test("a digit difference is content, not a typo — Channel 5 stays whole", () => {
   const mem = emptyMemory(NOW);
   reinforceMemory(mem, [c("1", "Channel 4 again", "a")], [t("Channel 4")], NOW);

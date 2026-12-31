@@ -34,6 +34,9 @@ export interface Entity {
   canonical: string;
   category: "institution" | "country" | "party" | "other";
   aliases: EntityAlias[];
+  /** Safe to relabel complete historical topics and filter URLs as well as
+   * new hits. Opt in only for aliases that are unambiguous in this room. */
+  mergeTopics?: boolean;
 }
 
 /** Convenience: an alias that only counts when Capitalised. */
@@ -165,6 +168,16 @@ export const ENTITIES: Entity[] = [
     category: "other",
     aliases: [{ text: "jacob rees-mogg" }, { text: "rees-mogg" }, { text: "rees mogg" }, caps("mogg"), caps("moggster")],
   },
+  {
+    canonical: "Cristo Foufas",
+    category: "other",
+    mergeTopics: true,
+    // The feed also drops the apostrophe in "Cristo's" and "Christo's".
+    aliases: [
+      { text: "cristo foufas" }, { text: "christo foufas" }, { text: "foufas" },
+      { text: "cristo" }, { text: "christo" }, { text: "cristos" }, { text: "christos" },
+    ],
+  },
   { canonical: "Patrick Christys", category: "other", aliases: [{ text: "patrick christys" }, caps("christys")] },
   { canonical: "Tom Harwood", category: "other", aliases: [{ text: "tom harwood" }, caps("harwood")] },
   { canonical: "Eamonn Holmes", category: "other", aliases: [{ text: "eamonn holmes" }, caps("eamonn")] },
@@ -198,6 +211,7 @@ interface AliasEntry {
 const SINGLE = new Map<string, AliasEntry>();
 const DOUBLE = new Map<string, AliasEntry>();
 const PATTERNS = new Map<string, string>();
+const TOPIC_ALIASES = new Map<string, string>();
 
 function indexEntity(e: Entity): void {
   const forms = new Set<string>([e.canonical.toLowerCase()]);
@@ -214,6 +228,7 @@ function indexEntity(e: Entity): void {
     }
     forms.add(key);
   }
+  if (e.mergeTopics) for (const form of forms) TOPIC_ALIASES.set(form, e.canonical);
   // Longest form first so a multi-word alias wins over a bare word in highlights.
   PATTERNS.set(
     e.canonical,
@@ -291,12 +306,12 @@ export interface EntityHit {
 export function matchEntityAt(tokens: readonly string[], i: number): EntityHit | null {
   const t0 = tokens[i];
   if (t0 === undefined) return null;
-  const lower0 = t0.toLowerCase();
+  const lower0 = t0.toLowerCase().replace(/['’]s$/, "");
   const cap0 = startsUppercase(t0);
 
   const t1 = tokens[i + 1];
   if (t1 !== undefined) {
-    const d = DOUBLE.get(`${lower0} ${t1.toLowerCase()}`);
+    const d = DOUBLE.get(`${lower0} ${t1.toLowerCase().replace(/['’]s$/, "")}`);
     if (d && (!d.requireCaps || cap0)) return { canonical: d.canonical, length: 2 };
   }
 
@@ -306,7 +321,14 @@ export function matchEntityAt(tokens: readonly string[], i: number): EntityHit |
   return null;
 }
 
+/** Relabel only a complete alias. Older trend detectors sometimes saved
+ * salutations such as "Love Cristo" as part of the presenter's name. */
+export function canonicalTopic(label: string): string {
+  const key = label.trim().toLowerCase().replace(/\s+/g, " ").replace(/['’]s$/, "");
+  return TOPIC_ALIASES.get(key) ?? TOPIC_ALIASES.get(key.replace(/^(?:love|hi|hello|thanks|evening) /, "")) ?? label;
+}
+
 /** Regex-source alternation of every form of an entity, for highlight/filter. */
 export function entityPattern(canonical: string): string | undefined {
-  return PATTERNS.get(canonical);
+  return PATTERNS.get(canonicalTopic(canonical));
 }

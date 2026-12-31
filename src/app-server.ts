@@ -10,8 +10,9 @@ import {
   serializeSchedule,
   type Programme,
 } from "./schedule";
-import type { StreamEvent, StreamedComment } from "./stream";
+import type { createReplyReader, StreamEvent, StreamedComment } from "./stream";
 import { computeTrends } from "./trending";
+import { programmeHints } from "./programme-hints";
 import { registerPresenterEntities } from "./entities";
 import type { ServerMessage, Stats, WireComment } from "./wire";
 
@@ -50,10 +51,8 @@ async function fetchCorpus(): Promise<CorpusJson> {
 }
 
 /**
- * The broadcast schedule, scraped from the /watch/schedule page (see
- * src/schedule.ts for the provenance and its quirks). The page embeds a
- * multi-week grid that changes editorially — on the order of hours — and
- * weighs ~600 KB, so it is cached hard, in two layers:
+ * The TV listings and GB News metadata are fetched together and cached
+ * as a single broadcast schedule in two layers:
  *
  * - process memory, fresh for SCHEDULE_TTL_MS — the hot path;
  * - the snapshot store (the same Upstash/Redis/file seam the room memory
@@ -84,8 +83,9 @@ export interface ScheduleSupplierOptions {
  * creates one and keeps it for the process lifetime.
  */
 export function createScheduleSupplier(options: ScheduleSupplierOptions = {}): () => Promise<Programme[]> {
-  const { store = null, fetchGrid = fetchSchedule, ttlMs = SCHEDULE_TTL_MS } = options;
+  const { store = null, ttlMs = SCHEDULE_TTL_MS } = options;
   let cache: { at: number; data: Programme[] } | null = null;
+  const fetchGrid = options.fetchGrid ?? (() => fetchSchedule(undefined, cache?.data));
   let inFlight: Promise<Programme[]> | null = null;
   let storeChecked = false;
 
@@ -154,6 +154,10 @@ let defaultScheduleSupplier: (() => Promise<Programme[]>) | null = null;
 export interface CommentServerOptions {
   /** Anything that yields stream events — the live feed, or a stub in tests. */
   source: AsyncIterable<StreamEvent>;
+  /** Retire this producer without closing Bun's shared hot-reload listener. */
+  signal?: AbortSignal;
+  /** A reader scoped to this channel, separate from live posts. */
+  readReplies?: ReturnType<typeof createReplyReader>;
   /**
    * The `/` route value: a Bun HTML bundle (dev — enables HMR) or a plain
    * Response (tests). Mutually exclusive with `assets`; exactly one is given.
@@ -220,6 +224,7 @@ function assetResponse(asset: Asset, path: string): Response {
  */
 const HEARTBEAT_MS = 30_000;
 const IDLE_TIMEOUT_SECONDS = 120;
+const UUID = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 
 export interface CommentServer {
   url: URL;
@@ -231,8 +236,8 @@ export interface CommentServer {
 }
 
 
-function toWire(comment: StreamedComment): WireComment {
-  return { ...comment, postedAt: comment.postedAt.toISOString() };
+function toWire({ context, ...comment }: StreamedComment): WireComment {
+  return { ...comment, postedAt: comment.postedAt.toISOString(), context: context?.map(toWire) };
 }
 
 /**
@@ -244,6 +249,7 @@ function toWire(comment: StreamedComment): WireComment {
 export function startCommentServer(options: CommentServerOptions): CommentServer {
   const {
     source,
+    signal,
     html,
     assets,
     port = 3000,
@@ -322,21 +328,24 @@ export function startCommentServer(options: CommentServerOptions): CommentServer
     })();
   }
 
+  let stopped = false;
   let learning = false;
   async function learnRoom() {
     // Serialised: no overlap with a slow corpus fetch, and never before the
     // hydration attempt settles.
-    if (learning || !hydrated || recent.length === 0) return;
+    if (stopped || learning || !hydrated || recent.length === 0) return;
     learning = true;
     try {
       const [corpusJson, grid] = await Promise.all([roomCorpus(), schedule()]);
+      if (stopped) return;
       const corpus = corpusFromJson(corpusJson);
-      const trends = computeTrends(recent, Date.now(), { limit: 8, corpus });
-      reinforceMemory(roomMemory, recent.map((c) => ({ ...c, id: c.uuid })), trends, Date.now(), {
+      const now = Date.now();
+      const programme = programmeHints(onAirAt(grid, new Date(now)), grid);
+      const trends = computeTrends(recent, now, { limit: 8, minTrends: 0, corpus, programme });
+      reinforceMemory(roomMemory, recent.map((c) => ({ ...c, id: c.uuid })), trends, now, {
         knownPhrases: corpus.phrases,
-        // Every topic reinforced this tick was argued while this programme was
-        // on — the memory accumulates which broadcasts provoke which topics.
-        onAir: onAirAt(grid)?.title,
+        onAir: programme?.title,
+        programme,
       });
       await roomStore?.save(serializeMemory(roomMemory));
     } catch (error) {
@@ -362,6 +371,23 @@ export function startCommentServer(options: CommentServerOptions): CommentServer
       "/": indexRoute,
       "/api/health": () =>
         Response.json({ ok: true, container: containerUuid, buffered: recent.length, comments: recent, ...stats() }),
+      "/api/threads/:id": {
+        GET: async request => {
+          const thread = request.params.id;
+          const from = new URL(request.url).searchParams.get("from") ?? undefined;
+          if (!options.readReplies || !UUID.test(thread) || (from && !UUID.test(from))) {
+            return new Response("Unknown thread", { status: 404 });
+          }
+          try {
+            const { replies, next } = await options.readReplies(thread, from);
+            return Response.json({ replies: replies.map(toWire), next }, {
+              headers: { "Cache-Control": "private, max-age=15" },
+            });
+          } catch {
+            return new Response("Could not load replies", { status: 502 });
+          }
+        },
+      },
       "/api/corpus": async () =>
         Response.json(await fetchCorpus(), {
           headers: { "Cache-Control": "public, max-age=300" },
@@ -420,10 +446,20 @@ export function startCommentServer(options: CommentServerOptions): CommentServer
     if (server.subscriberCount(TOPIC) > 0) publish({ type: "status", stats: stats() });
   }, HEARTBEAT_MS);
 
-  const finished = pump();
+  function retire() {
+    stopped = true;
+    clearInterval(heartbeat);
+    clearInterval(roomTimer);
+    signal?.removeEventListener("abort", retire);
+  }
+
+  if (signal?.aborted) retire();
+  else signal?.addEventListener("abort", retire, { once: true });
+  const finished = stopped ? Promise.resolve() : pump();
 
   async function pump() {
     for await (const event of source) {
+      if (stopped) return;
       switch (event.type) {
         case "comment": {
           total++;
@@ -462,8 +498,7 @@ export function startCommentServer(options: CommentServerOptions): CommentServer
     fetch: (request: Request) => server.fetch(request),
     finished,
     stop: async () => {
-      clearInterval(heartbeat);
-      clearInterval(roomTimer);
+      retire();
       await server.stop(true);
     },
   };

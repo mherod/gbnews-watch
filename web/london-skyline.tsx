@@ -1,158 +1,117 @@
 import { memo } from "react";
 
-/**
- * An unapologetically British London Skyline & Souvenir landmark backdrop.
- * Features Big Ben, Westminster Palace, Tower Bridge, London Eye,
- * iconic Routemaster double-decker bus, black cab, and classic red telephone boxes.
- */
-export const LondonSkyline = memo(function LondonSkyline() {
+/** Two inks and the colour of the page. The clock only redraws on the minute. */
+export const LondonSkyline = memo(function LondonSkyline({ time }: { time: string }) {
+  const hours = Number(time.slice(0, 2));
+  const minutes = Number(time.slice(3));
   return (
     <div className="london-backdrop" aria-hidden="true">
-      <div className="london-skyline-wrap">
-        <svg
-          className="london-skyline"
-          viewBox="0 0 1600 320"
-          preserveAspectRatio="xMidYMax meet"
-          fill="currentColor"
-        >
-          {/* Distant City Skyline Silhouettes */}
-          <path
-            opacity="0.25"
-            d="M0,320 L0,220 L40,220 L40,190 L70,190 L70,220 L120,220 L120,160 L140,160 L140,140 L160,140 L160,220 L240,220 L240,180 L280,180 L280,220 L350,220 L350,150 L380,120 L410,150 L410,220 L500,220 L500,170 L540,170 L540,220 L620,220 L620,130 L650,90 L680,130 L680,220 L780,220 L780,160 L820,160 L820,220 L920,220 L920,140 L960,140 L960,220 L1050,220 L1050,180 L1100,180 L1100,220 L1200,220 L1200,120 L1240,120 L1240,220 L1340,220 L1340,170 L1380,170 L1380,220 L1480,220 L1480,190 L1520,190 L1520,220 L1600,220 L1600,320 Z"
-          />
-
-          {/* Big Ben & Westminster Palace */}
-          <g opacity="0.45">
-            {/* Westminster Palace Body */}
-            <rect x="220" y="160" width="220" height="160" />
-            <polygon points="220,160 230,130 240,160" />
-            <polygon points="260,160 270,130 280,160" />
-            <polygon points="300,160 310,130 320,160" />
-            <polygon points="340,160 350,130 360,160" />
-            <polygon points="380,160 390,130 400,160" />
-            <polygon points="420,160 430,130 440,160" />
-
-            {/* Elizabeth Tower (Big Ben) */}
-            <rect x="440" y="70" width="55" height="250" />
-            {/* Clock Stage */}
-            <rect x="435" y="60" width="65" height="40" />
-            <circle cx="467.5" cy="80" r="14" fill="#fbbf24" opacity="0.9" />
-            <circle cx="467.5" cy="80" r="11" fill="#111622" />
-            {/* Tower Spire */}
-            <polygon points="435,60 467.5,10 500,60" fill="currentColor" />
-            <line x1="467.5" y1="10" x2="467.5" y2="0" stroke="currentColor" strokeWidth="3" />
+      <svg className="london-skyline" viewBox="0 0 640 288" preserveAspectRatio="xMaxYMax meet"
+        fill="var(--print)" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <pattern id="screen" width="3" height="3" patternUnits="userSpaceOnUse" patternTransform="rotate(25)">
+            <circle cx="1.5" cy="1.5" r="0.65" />
+          </pattern>
+          <pattern id="hatch" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(34)">
+            <path d="M0 0V4" stroke="var(--etch)" strokeWidth="1.5" />
+          </pattern>
+          <pattern id="gothic" width="12" height="38" patternUnits="userSpaceOnUse">
+            <path fill="var(--etch)" d="M1 37V1h1v36Zm3-5V10l3-5 3 5v22Zm0 2h6v2H4Z" />
+            <path d="M6 31V13l1-3 1 3v18Zm-2-13h6v1H4Z" />
+          </pattern>
+          <g id="pinnacle">
+            <path d="M0 0v-15h1v-9h1l1-7 1 7h1v9h1V0Z" />
+            <path stroke="var(--etch)" strokeWidth="0.8" d="M1.5 0v-14M0-11h6M0-14h6" />
           </g>
-
-          {/* London Eye */}
-          <g opacity="0.4">
-            <circle cx="720" cy="140" r="85" fill="none" stroke="currentColor" strokeWidth="4" />
-            <circle cx="720" cy="140" r="6" fill="currentColor" />
-            {/* Spokes */}
-            <line x1="720" y1="55" x2="720" y2="225" stroke="currentColor" strokeWidth="1.5" />
-            <line x1="635" y1="140" x2="805" y2="140" stroke="currentColor" strokeWidth="1.5" />
-            <line x1="660" y1="80" x2="780" y2="200" stroke="currentColor" strokeWidth="1.5" />
-            <line x1="660" y1="200" x2="780" y2="80" stroke="currentColor" strokeWidth="1.5" />
-            {/* Base legs */}
-            <line x1="720" y1="140" x2="680" y2="320" stroke="currentColor" strokeWidth="6" />
-            <line x1="720" y1="140" x2="760" y2="320" stroke="currentColor" strokeWidth="6" />
+          <g id="bay">
+            <path d="M0 0v-57l4-3v-8h4v7h10v-7h4v8l4 3V0Z" />
+            <use href="#pinnacle" x="1" y="-49" />
+            <use href="#pinnacle" x="19" y="-49" />
+            <path fill="var(--etch)" d="M2-54h22v1H2Zm0 8h22v1H2Zm0 40h22v1H2Z" />
+            <path fill="url(#gothic)" d="M0-44h26v36H0Z" />
+            <path stroke="var(--etch)" strokeWidth="0.8" d="M1-53v50m23-50v50M5-48v-3m4 3v-3m4 3v-3m4 3v-3m4 3v-3" />
           </g>
-
-          {/* St Paul's Cathedral */}
-          <g opacity="0.45">
-            <rect x="940" y="180" width="160" height="140" />
-            {/* Great Dome */}
-            <path d="M 980,180 A 40,40 0 0,1 1060,180 Z" />
-            <rect x="1010" y="130" width="20" height="15" />
-            <polygon points="1010,130 1020,110 1030,130" />
-            {/* Western Towers */}
-            <rect x="945" y="140" width="22" height="40" />
-            <polygon points="945,140 956,120 967,140" />
-            <rect x="1073" y="140" width="22" height="40" />
-            <polygon points="1073,140 1084,120 1095,140" />
+          <g id="lamp">
+            <path stroke="var(--print)" strokeWidth="1.5" fill="none" d="M0 0v-23m0 12-5-6v-3m5 9 5-6v-3" />
+            <path d="M-2 0v-5l2-5 2 5v5ZM0-29l3 4-2 5h-2l-2-5Zm-5 4 2 3-1 4h-2l-1-4Zm10 0 2 3-1 4H4l-1-4Z" />
+            <path stroke="var(--etch)" strokeWidth="1.4" d="M0-25v3m-5 0v2m10-2v2" />
           </g>
+        </defs>
 
-          {/* Tower Bridge */}
-          <g opacity="0.45">
-            {/* North Tower */}
-            <rect x="1260" y="110" width="40" height="210" />
-            <polygon points="1260,110 1280,75 1300,110" />
-            {/* South Tower */}
-            <rect x="1380" y="110" width="40" height="210" />
-            <polygon points="1380,110 1400,75 1420,110" />
-            {/* High level walkways */}
-            <rect x="1300" y="130" width="80" height="8" />
-            <rect x="1300" y="145" width="80" height="8" />
-            {/* Lower deck */}
-            <rect x="1220" y="240" width="240" height="10" />
-            {/* Suspension cables */}
-            <path d="M 1220,240 Q 1240,180 1260,150" fill="none" stroke="currentColor" strokeWidth="3" />
-            <path d="M 1420,150 Q 1440,180 1460,240" fill="none" stroke="currentColor" strokeWidth="3" />
+        {/* Screen-printed sun and fine breaks of cloud. */}
+        <circle cx="416" cy="144" r="102" fill="var(--sun)" />
+        <circle cx="416" cy="144" r="102" fill="url(#screen)" opacity=".28" />
+        <path fill="var(--bg)" d="M240 95h101l-24 2h-76zm147 31h178v2H412zm72-25h80v1h-95zm-189 42h133l-6 2H280zm79 13h205v2H338zm-42 9h111v3H295zm129 10h113v4H433Z" />
+        <g stroke="var(--ink)" fill="none" strokeLinecap="round">
+          <path opacity=".28" d="M148 94h156m-98 5h85m194 1h97m-83-4h46m-350 38h88m-174 7h114m296-5h104m-74 4h95" />
+          <path strokeWidth="1.7" d="M262 65q7-1 11 4 2-6 10-8m-32 15q5 0 8 3 2-4 7-5m27-19q4 0 7 3 1-4 6-5M550 67q6 0 10 4 2-5 8-6m4-10q4-1 7 3 2-4 6-4" />
+        </g>
+        <path fill="var(--ink)" opacity=".16" d="M0 206h38v-11h39v-9h37v11h31v-19h30v20h80v-24h31v6h31v-21h17v24h41v-19h25v18h54v-11h20v-13h12v31h14v-15h25v-10h20v20h11v-27h14v-12h5v12h6v-12h4v12h15v21h20v-14h33v69H0Z" />
+
+        {/* Far bank, the palace roofline and the two outer towers. */}
+        <g stroke="var(--outline)" strokeWidth=".85" strokeLinejoin="round">
+          <path d="M28 230v-32h55v-16h13v-23l5-12 5 12v24h12v-31h-2l6-15 6 15h-2v28h20v-13h27v-47h40v46h30v-5h8v5h12v-11h12v9h17v-11h6v-12l6-25 6 25v12h9v10h51v-13h7v13h28v-38h43v59h14v-28h6v-5l3-12 3 12v5h5v28h19v-8h33v53Z" />
+        </g>
+        <path d="M175 231V119h-2v-9h3V98h3v12h5v-8h3v8h12v-8h3v8h6V98h3v12h3v9h-2v112Z" />
+        <path d="M175 128h37v95h-37Z" fill="url(#gothic)" />
+        <path d="M193 111V77" stroke="var(--ink)" />
+        <path d="M193 78q-8 5-16 1t-13 2l1 12q7-5 14-1t14-2Z" fill="var(--sun)" />
+        <path stroke="var(--etch)" d="M174 118h39m-38 6h38m-34-12v112m28-112v112" />
+        <path d="M70 228v-32h96v32Z" fill="url(#gothic)" />
+        <g>
+          {[138, 212, 238, 264, 290, 316, 342, 368, 457, 483].map(x =>
+            <use key={x} href="#bay" x={x} y="229" />
+          )}
+        </g>
+        <path d="M24 224h467v16H24Z" />
+        <path d="M24 226h467m-460 4h397" stroke="var(--etch)" />
+        <path d="M273 230v-57l7-11v-10h4v10l7 11v57m45 0v-57l7-11v-10h4v10l7 11v57" />
+        <path d="M278 224v-49l4-7 4 7v49Zm63 0v-49l4-7 4 7v49Z" fill="url(#hatch)" />
+
+        {/* Elizabeth Tower, including the minute track and live clock hands. */}
+        <g transform="translate(426 0)">
+          <path d="M-22 233V102h-3V92h3V81l5-9v-9l9-21v-8l6-11V12h4v11l6 11v8l9 21v9l5 9v11h3v10h-3v131Z" stroke="var(--outline)" />
+          <path stroke="var(--etch)" fill="none" d="M-15 65h30m-31 6h32m-36 10h40m-42 6h44m-46 7h48m-45 7h42m-44 42h46m-45 4h44m-44 8h44m-45 3h46M-7 42H7m-14-6H7M0 41v24m-4-22-7 22m15-22 7 22" />
+          <path fill="url(#hatch)" d="M1 43h4l10 21H1Zm0 30h14l4 7H1ZM-21 160h5v65h-5Z" />
+          <use href="#pinnacle" x="-25" y="102" />
+          <use href="#pinnacle" x="19" y="102" />
+          <g stroke="var(--etch)" strokeWidth="1.4">
+            {[-17, -11, -5, 1, 7, 13, 18].map(x => <path key={x} d={`M${x} 160v63m0-134v-6m0 69v-3`} />)}
           </g>
-
-          {/* Foreground Street Vehicles: Routemaster Bus & Black Cab */}
-          {/* Classic Routemaster Red Double Decker Bus */}
-          <g transform="translate(100, 240)">
-            <rect x="0" y="10" width="115" height="60" rx="6" fill="#dc2626" />
-            {/* Cream relief band */}
-            <rect x="0" y="38" width="115" height="6" fill="#fef08a" />
-            {/* Upper deck windows */}
-            <rect x="10" y="16" width="18" height="16" rx="2" fill="#e0f2fe" opacity="0.85" />
-            <rect x="34" y="16" width="18" height="16" rx="2" fill="#e0f2fe" opacity="0.85" />
-            <rect x="58" y="16" width="18" height="16" rx="2" fill="#e0f2fe" opacity="0.85" />
-            <rect x="82" y="16" width="24" height="16" rx="2" fill="#e0f2fe" opacity="0.85" />
-            {/* Lower deck windows */}
-            <rect x="10" y="48" width="18" height="16" rx="2" fill="#e0f2fe" opacity="0.85" />
-            <rect x="34" y="48" width="18" height="16" rx="2" fill="#e0f2fe" opacity="0.85" />
-            <rect x="58" y="48" width="18" height="16" rx="2" fill="#e0f2fe" opacity="0.85" />
-            {/* Destination blind */}
-            <rect x="84" y="4" width="26" height="7" rx="1" fill="#1e293b" />
-            <text x="86" y="9.5" fontSize="5" fill="#fbbf24" fontWeight="bold">73 LONDON</text>
-            {/* Wheels */}
-            <circle cx="26" cy="70" r="9" fill="#18181b" />
-            <circle cx="26" cy="70" r="4" fill="#94a3b8" />
-            <circle cx="92" cy="70" r="9" fill="#18181b" />
-            <circle cx="92" cy="70" r="4" fill="#94a3b8" />
+          <path stroke="var(--etch)" fill="none" strokeWidth="1.5" d="M-19 104h38v36h-38Zm3 58h32m-32 47h32" />
+          <circle cy="122" r="17" fill="var(--etch)" />
+          <circle cy="122" r="15.5" fill="var(--clock)" stroke="var(--print)" />
+          <g transform="translate(0 122)" stroke="var(--print)" strokeWidth="1.45">
+            {Array.from({ length: 12 }, (_, i) => <path key={i} d="M0-11v-3" transform={`rotate(${i * 30})`} />)}
+            <circle r="9.5" fill="none" strokeWidth=".55" />
+            <path d="M0 2V-8" strokeWidth="2.2" transform={`rotate(${30 * hours + minutes / 2})`} />
+            <path d="M0 2v-14" transform={`rotate(${6 * minutes})`} />
+            <circle r="1.5" />
           </g>
+        </g>
 
-          {/* Classic London Black Cab (Hackney Carriage) */}
-          <g transform="translate(860, 260)">
-            <path
-              d="M 0,40 L 8,24 L 20,24 L 30,12 L 55,12 L 62,24 L 75,26 L 75,40 Z"
-              fill="#18181b"
-              stroke="#334155"
-              strokeWidth="1"
-            />
-            {/* Taxi sign */}
-            <rect x="36" y="8" width="12" height="4" rx="1" fill="#f59e0b" />
-            {/* Windows */}
-            <polygon points="22,23 31,14 42,14 42,23" fill="#e0f2fe" opacity="0.85" />
-            <polygon points="46,14 54,14 60,23 46,23" fill="#e0f2fe" opacity="0.85" />
-            {/* Wheels */}
-            <circle cx="16" cy="42" r="7" fill="#0f172a" />
-            <circle cx="16" cy="42" r="3" fill="#cbd5e1" />
-            <circle cx="62" cy="42" r="7" fill="#0f172a" />
-            <circle cx="62" cy="42" r="3" fill="#cbd5e1" />
+        {/* The Thames, Westminster Bridge and a Routemaster. */}
+        <path fill="var(--ink)" opacity=".14" d="M0 240h640v48H0Z" />
+        <path fill="var(--sun)" d="M294 242h172l-16 3H306Zm26 7h155l-47 2H304Zm25 7h109l-25 2h-95Zm28 5h110l-32 3h-99zm-5 7h65l-14 2h-71zm15 7h60l-29 2h-41zm20 6h52l-15 1h-42Z" />
+        <path stroke="var(--ink)" opacity=".5" fill="none" d="M65 245h170m-87 3h114m-184 6h127m76 0h87m-4-9h22m-119 13h54m-160 1h74m-185 6h114m11 4h164m-85 5h41m-88 4h32m110-6h60m35-8h12m-101 17h57m-143 4h34m301-24h67m-90 12h74m3-5h24m-94 13h141" />
+        <g transform="translate(0 4) rotate(-6 520 207)">
+          <path d="M149 214 640 193v45h-19c-5-29-94-27-98 5h-20c-5-27-80-26-88 3h-19c-3-24-65-23-72 1h-13c-3-20-59-18-64 2h-17c0-20-54-20-58 1h-23Z" stroke="var(--outline)" />
+          <path fill="none" stroke="var(--etch)" strokeWidth="1.15" d="m148 217 492-21m-492 25 492-21m-452 22 452-18M311 234c-13-19-50-18-65 1m151-2c-10-25-63-24-75 0m182-2c-12-29-78-28-91 0m208-4c-12-32-90-31-101 2" />
+          <path d="M309 213h12v33h-12zm85-4h15v36h-15zm110-5h17v38h-17zm119-6h17v40h-17Z" />
+          <path fill="url(#hatch)" d="M307 218h12v29h-12zm84-3h17v31h-17zm110-6h18v34h-18zm119-6h20v36h-20Z" />
+          <use href="#lamp" x="317" y="207" />
+          <use href="#lamp" x="403" y="204" />
+          <use href="#lamp" x="513" y="199" />
+          <use href="#lamp" x="632" y="194" />
+          <g transform="translate(539 167) rotate(-2)">
+            <rect width="62" height="30" rx="4" fill="var(--sun)" />
+            <path d="M3 4h48v8H3zm51 0h5v8h-5ZM3 17h48v7H3zm51 0h5v11h-5Z" />
+            <path stroke="var(--sun)" strokeWidth="1.5" d="M14 3v23M26 3v23M38 3v23" />
+            <path stroke="#ffe7c4" strokeWidth=".9" d="M1 14h60" />
+            <circle cx="13" cy="30" r="4" /><circle cx="49" cy="30" r="4" />
           </g>
-
-          {/* Red K6 Telephone Kiosk */}
-          <g transform="translate(1140, 235)">
-            <rect x="0" y="6" width="24" height="66" rx="4" fill="#dc2626" />
-            <path d="M 0,6 Q 12,0 24,6 Z" fill="#dc2626" />
-            {/* Glass panes */}
-            <rect x="4" y="16" width="16" height="48" fill="#e0f2fe" opacity="0.8" />
-            <line x1="4" y1="28" x2="20" y2="28" stroke="#dc2626" strokeWidth="1.5" />
-            <line x1="4" y1="40" x2="20" y2="40" stroke="#dc2626" strokeWidth="1.5" />
-            <line x1="4" y1="52" x2="20" y2="52" stroke="#dc2626" strokeWidth="1.5" />
-            <line x1="12" y1="16" x2="12" y2="64" stroke="#dc2626" strokeWidth="1.5" />
-            {/* TELEPHONE header */}
-            <rect x="3" y="9" width="18" height="5" fill="#ffffff" />
-            <text x="4" y="13" fontSize="3.5" fill="#000000" fontWeight="bold">TELEPHONE</text>
-          </g>
-
-          {/* Ground Baseline */}
-          <line x1="0" y1="312" x2="1600" y2="312" stroke="currentColor" strokeWidth="2" opacity="0.6" />
-        </svg>
-      </div>
+        </g>
+      </svg>
     </div>
   );
 });

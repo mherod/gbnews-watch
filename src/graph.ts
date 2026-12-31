@@ -5,7 +5,7 @@
  * of words from a picture of the argument ("migrants" and "Labour" being said
  * in one breath, over and over, is a story a bar chart can't tell).
  *
- * Pure and DOM-free so it unit-tests; the d3 layer only draws what this returns.
+ * Pure and DOM-free so it can be tested independently of the topic map.
  */
 
 import { scoreText } from "./sentiment";

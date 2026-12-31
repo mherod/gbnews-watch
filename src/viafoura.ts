@@ -108,13 +108,27 @@ export async function listComments(
 export async function listReplies(
   { sectionUuid, containerUuid }: ContainerRef,
   threadUuid: string,
-  opts: { limit?: number; signal?: AbortSignal } = {},
+  opts: { limit?: number; startingFrom?: string; signal?: AbortSignal } = {},
 ): Promise<CommentPage> {
   const params = new URLSearchParams({ limit: String(opts.limit ?? 50) });
+  if (opts.startingFrom) params.set("starting_from", opts.startingFrom);
   return getJson<CommentPage>(
     `${COMMENTS_API}/${sectionUuid}/${containerUuid}/comments/${threadUuid}?${params}`,
     opts.signal,
   );
+}
+
+/** Fetch public originals by exact ID when a reply outlives the feed window. */
+export async function selectedComments(
+  { sectionUuid, containerUuid }: ContainerRef,
+  ids: string[],
+  signal: AbortSignal,
+): Promise<VfComment[]> {
+  const params = new URLSearchParams({ uuids: ids.join(",") });
+  const page = await getJson<CommentPage>(
+    `${COMMENTS_API}/${sectionUuid}/${containerUuid}/selection?${params}`, signal,
+  );
+  return page.contents;
 }
 
 /**

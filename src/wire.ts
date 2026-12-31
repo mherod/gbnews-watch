@@ -1,7 +1,10 @@
-import type { StreamedComment } from "./stream";
+import type { CommentRecord } from "./stream";
 
 /** A comment as it arrives over the browser socket — `postedAt` is JSON, so a string. */
-export type WireComment = Omit<StreamedComment, "postedAt"> & { postedAt: string };
+export type WireRecord = Omit<CommentRecord, "postedAt"> & { postedAt: string };
+export interface WireComment extends WireRecord {
+  context?: WireRecord[];
+}
 
 export interface Stats {
   /** Comments seen since the server started. */

@@ -10,7 +10,7 @@
  * receives the extracted term sets.
  */
 
-import { normalize, STOPWORDS } from "./trending";
+import { normalize, STOPWORDS, TOPIC_TOKEN } from "./trending";
 
 export interface Corpus {
   /** Single content-word stems seen in headlines. */
@@ -59,9 +59,6 @@ export function parseRssTitles(xml: string): string[] {
   return titles;
 }
 
-// Mirrors trending's TOKEN — standalone digit runs are words too, so a
-// headline's "Saturday 5" yields the same stems the detector will look up.
-const WORD = /[\p{L}][\p{L}\p{N}'']*|(?<![\p{L}\p{N}])\p{N}+(?![\p{L}\p{N}])/gu;
 const PURE_DIGITS = /^\p{N}{1,4}$/u;
 
 const isCap = (w: string) => {
@@ -85,7 +82,7 @@ export function buildCorpus(titles: readonly string[]): Corpus {
   const phrases = new Set<string>();
 
   for (const title of titles) {
-    const matches = [...title.matchAll(WORD)];
+    const matches = [...title.matchAll(TOPIC_TOKEN)];
 
     for (const m of matches) {
       if (stems.size >= MAX_STEMS) break;

@@ -1,16 +1,20 @@
 import { AsyncQueue, subscribeComments } from "./realtime";
+import { ThreadContext } from "./thread-context";
 import {
   listComments,
   listReplies,
+  selectedComments,
   UserDirectory,
   type ContainerRef,
   type VfComment,
 } from "./viafoura";
 
-export interface StreamedComment {
+export interface CommentRecord {
   kind: "comment" | "reply";
   uuid: string;
   threadUuid: string;
+  /** Immediate parent, which can itself be a reply. */
+  parentUuid?: string;
   author: string;
   authorUuid: string;
   /** Display name of the author being replied to, when this is a reply. */
@@ -27,6 +31,11 @@ export interface StreamedComment {
   /** Which source delivered it first. */
   via: "socket" | "poll";
   sourceUrl?: string;
+}
+
+export interface StreamedComment extends CommentRecord {
+  /** Context only. These were not posted again when this reply arrived. */
+  context?: CommentRecord[];
 }
 
 export type StreamEvent =
@@ -48,6 +57,8 @@ export interface StreamOptions extends ContainerRef {
   replyLimit?: number;
   /** Follow replies as well as top-level comments. */
   includeReplies?: boolean;
+  /** Attach visible thread originals and direct parents for the web feed. */
+  includeContext?: boolean;
   /** Emit this many existing comments before switching to live-only. */
   backfill?: number;
   /** How many comment UUIDs to remember for de-duplication. */
@@ -146,6 +157,9 @@ export async function* streamComments(options: StreamOptions): AsyncGenerator<St
 
   const ref: ContainerRef = { sectionUuid, containerUuid };
   const users = new UserDirectory(sectionUuid);
+  const context = options.includeContext ? new ThreadContext(ids =>
+    selectedComments(ref, ids, AbortSignal.any([signal, AbortSignal.timeout(2500)])),
+  ) : null;
   const seen = new RecentSet(memory);
   const queue = new AsyncQueue<Ingest>();
 
@@ -174,8 +188,15 @@ export async function* streamComments(options: StreamOptions): AsyncGenerator<St
       fresh.sort((a, b) => a.time - b.time);
 
       const emitting = ingest.priming ? (backfill > 0 ? fresh.slice(-backfill) : []) : fresh;
+      if (context) await context.prepare(ingest.comments, emitting);
       for (const comment of emitting) {
-        yield { type: "comment", comment: await present(comment, ingest.via, users, signal) };
+        if (signal.aborted) return;
+        const originals = context?.forReply(comment) ?? [];
+        const [entry, ...parents] = await Promise.all([
+          present(comment, ingest.via, users, signal),
+          ...originals.map(row => present(row, "poll", users, signal)),
+        ]);
+        yield { type: "comment", comment: parents.length ? { ...entry, context: parents } : entry };
       }
 
       if (ingest.priming && priming) {
@@ -247,12 +268,28 @@ export async function* streamComments(options: StreamOptions): AsyncGenerator<St
   }
 }
 
+/** Only fetch history when someone expands a conversation. The archive
+ * bypasses the event stream, its activity counters and topic learning. */
+export function createReplyReader(ref: ContainerRef) {
+  const users = new UserDirectory(ref.sectionUuid);
+  return async (thread: string, startingFrom?: string) => {
+    const signal = AbortSignal.timeout(8000);
+    const page = await listReplies(ref, thread, { limit: 30, startingFrom, signal });
+    const visible = page.contents.filter(c =>
+      c.state === "visible" && c.thread_uuid === thread && c.content_container_uuid === ref.containerUuid,
+    );
+    const replies = await mapLimit(visible, 4, row => present(row, "poll", users, signal));
+    const last = page.contents.at(-1)?.content_uuid;
+    return { replies, next: page.more_available && last !== startingFrom ? last : undefined };
+  };
+}
+
 async function present(
   comment: VfComment,
   via: "socket" | "poll",
   users: UserDirectory,
   signal?: AbortSignal,
-): Promise<StreamedComment> {
+): Promise<CommentRecord> {
   const isReply = comment.thread_uuid !== comment.content_container_uuid;
   const [author, replyingTo] = await Promise.all([
     users.displayName(comment.actor_uuid, signal),
@@ -265,6 +302,7 @@ async function present(
     kind: isReply ? "reply" : "comment",
     uuid: comment.content_uuid,
     threadUuid: comment.thread_uuid,
+    parentUuid: isReply ? comment.parent_uuid : undefined,
     author,
     authorUuid: comment.actor_uuid,
     replyingTo,

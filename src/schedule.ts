@@ -1,5 +1,6 @@
 /**
- * The GB News broadcast schedule, scraped from https://www.gbnews.com/watch/schedule.
+ * TVWeek supplies television airtimes. GB News supplies the presenter details,
+ * descriptions and extended schedule from https://www.gbnews.com/watch/schedule.
  *
  * There is no public JSON endpoint: the complete multi-week schedule is
  * serialised into the page itself as `window.schedule_response = [...]` and the
@@ -22,13 +23,17 @@
  * - `ShowSectionId` is null for continuity slots (e.g. the national anthem),
  *   which can also be zero-duration (start === end).
  *
- * Pure and framework-free below `fetchSchedule`: the server owns caching, the
- * client only receives the normalised programmes.
+ * The server owns caching. The client only receives normalised programmes.
  */
 
-export const SCHEDULE_URL = "https://www.gbnews.com/watch/schedule";
+import { broadcastsAt, listings } from "./airtime";
+import { parseTvListings, tvSchedule } from "./tv-listings";
+
+export const SCHEDULE_URL = listings.gbnews.url;
 
 export interface Programme {
+  /** Origin of the airtimes. Legacy snapshots contain only GB News data. */
+  source?: keyof typeof listings;
   /** The schedule day this slot belongs to, as given (`YYYY-MM-DD`, UK-local). */
   date: string;
   start: Date;
@@ -75,6 +80,7 @@ export interface ScheduleSnapshot {
 
 export function serializeSchedule(snapshot: ScheduleSnapshot): string {
   return JSON.stringify({
+    version: 2,
     fetchedAt: snapshot.fetchedAt,
     programmes: snapshot.programmes.map(programmeToWire),
   });
@@ -89,6 +95,7 @@ function programmeFromWire(raw: unknown): Programme | null {
   const end = asDate(w.end);
   if (!title || !start || !end) return null;
   return {
+    source: w.source === "tvweek" ? "tvweek" : "gbnews",
     date: asString(w.date) ?? "",
     start,
     end,
@@ -127,7 +134,9 @@ export function deserializeSchedule(raw: string, now: number): ScheduleSnapshot 
     .sort((a, b) => a.start.getTime() - b.start.getTime());
   const horizon = scheduleHorizon(programmes);
   if (horizon === null || horizon <= now) return null;
-  return { fetchedAt: snap.fetchedAt, programmes };
+  // A channel-only snapshot may cover an outage, but must not suppress the
+  // first fetch of television listings after an upgrade.
+  return { fetchedAt: snap.version === 2 ? snap.fetchedAt : 0, programmes };
 }
 
 const ESCAPES: Record<string, string> = {
@@ -347,6 +356,7 @@ export function normalizeProgramme(raw: unknown): Programme | null {
   const image = asString(r.ShowImage)?.replace(/&{2,}/g, "&") ?? null;
 
   return {
+    source: "gbnews",
     date,
     start,
     end,
@@ -368,22 +378,9 @@ export function parseSchedulePage(html: string): Programme[] {
     .sort((a, b) => a.start.getTime() - b.start.getTime());
 }
 
-/**
- * The programme on air at `when` — start inclusive, end exclusive, so a
- * zero-duration continuity slot never claims the moment and back-to-back
- * slots never both match. Overlaps resolve to the latest-starting slot,
- * which is the more specific one. Order-independent: the injectable
- * `schedule` seam means input isn't guaranteed to arrive start-sorted,
- * and a full scan of a ~281-slot grid costs nothing.
- */
+/** The programme on air at `when` — start inclusive, end exclusive. */
 export function onAirAt(programmes: readonly Programme[], when: Date = new Date()): Programme | undefined {
-  const t = when.getTime();
-  let match: Programme | undefined;
-  for (const p of programmes) {
-    const s = p.start.getTime();
-    if (s <= t && t < p.end.getTime() && (match === undefined || s >= match.start.getTime())) match = p;
-  }
-  return match;
+  return broadcastsAt(programmes, when.getTime()).onAir;
 }
 
 /** Every programme the site would list under one `YYYY-MM-DD` picker date. */
@@ -391,15 +388,26 @@ export function programmesOn(programmes: readonly Programme[], date: string): Pr
   return programmes.filter((p) => p.date === date);
 }
 
-/**
- * Fetches and parses the live schedule. No retries or caching here — the
- * server layer owns cadence, exactly as it does for the RSS corpus.
- */
-export async function fetchSchedule(timeoutMs = 15_000): Promise<Programme[]> {
-  const res = await fetch(SCHEDULE_URL, {
+async function fetchPage(url: string, timeoutMs: number): Promise<string> {
+  const res = await fetch(url, {
     signal: AbortSignal.timeout(timeoutMs),
     headers: { accept: "text/html" },
   });
-  if (!res.ok) throw new Error(`schedule page responded ${res.status}`);
-  return parseSchedulePage(await res.text());
+  if (!res.ok) throw new Error(`${url} responded ${res.status}`);
+  return res.text();
+}
+
+/** Either source may answer independently. If both fail, the supplier
+ * retains the last full grid and retries rather than caching an empty day. */
+export async function fetchSchedule(timeoutMs = 15_000, previous: Programme[] = []): Promise<Programme[]> {
+  const [guide, channel] = await Promise.allSettled([
+    fetchPage(listings.tvweek.url, timeoutMs).then(parseTvListings),
+    fetchPage(SCHEDULE_URL, timeoutMs).then(parseSchedulePage),
+  ]);
+  if (guide.status === "rejected") console.warn("TV listings unavailable:", guide.reason);
+  if (channel.status === "rejected") console.warn("GB News metadata unavailable:", channel.reason);
+  const rows = guide.status === "fulfilled" ? guide.value : [];
+  const metadata = channel.status === "fulfilled" ? channel.value : [];
+  if (!rows.length && !metadata.length) throw new Error("No usable broadcast listings");
+  return tvSchedule(rows, metadata, previous);
 }

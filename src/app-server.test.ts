@@ -51,6 +51,35 @@ function controllableSource() {
   };
 }
 
+test("a hot reload retires the old producer without closing the listener", async () => {
+  const session = new AbortController();
+  const source = controllableSource();
+  const firstTick = Promise.withResolvers<void>();
+  let ticks = 0;
+  const server = startCommentServer({
+    html: new Response("ok"), port: 0, source, signal: session.signal, roomStore: null,
+    roomTickMs: 10, schedule: async () => { ticks++; firstTick.resolve(); return []; },
+    roomCorpus: async () => ({ stems: [], phrases: [] }),
+  });
+  try {
+    source.emit({ type: "comment", comment: comment() });
+    await firstTick.promise;
+    expect(ticks).toBeGreaterThan(0);
+    session.abort();
+    const retiredAt = ticks;
+    source.emit({ type: "comment", comment: comment() });
+    source.end();
+    await server.finished;
+    await Bun.sleep(30);
+    const health = await (await fetch(new URL("/api/health", server.url))).json();
+    expect(health.total).toBe(1);
+    expect(ticks).toBe(retiredAt);
+  } finally {
+    source.end();
+    await server.stop();
+  }
+});
+
 function nextMessage(socket: WebSocket): Promise<ServerMessage> {
   return new Promise((resolve) => {
     socket.addEventListener("message", (event) => resolve(JSON.parse(String(event.data))), {
@@ -92,6 +121,40 @@ test("a connecting tab gets a snapshot, then each new comment", async () => {
     socket.close();
   } finally {
     source.end();
+    await server.stop();
+  }
+});
+
+test("context and reply history preserve parent IDs without inflating live activity", async () => {
+  const source = controllableSource();
+  const root = comment();
+  const parent = comment({ kind: "reply", threadUuid: root.uuid, parentUuid: root.uuid });
+  const reply = comment({ kind: "reply", threadUuid: root.uuid, parentUuid: parent.uuid, context: [root, parent] });
+  const requests: string[][] = [];
+  const server = startCommentServer({
+    html: new Response("ok"), port: 0, source, roomStore: null,
+    readReplies: async (thread, from) => {
+      requests.push([thread, from ?? ""]);
+      return { replies: [parent], next: parent.uuid };
+    },
+  });
+  try {
+    source.emit({ type: "comment", comment: reply });
+    source.end();
+    await server.finished;
+    const endpoint = new URL("/api/threads/" + root.uuid, server.url);
+    endpoint.searchParams.set("from", reply.uuid);
+    const page = await (await fetch(endpoint)).json();
+    expect(page.replies[0].postedAt).toBe(parent.postedAt.toISOString());
+    expect(page.next).toBe(parent.uuid);
+    expect((await fetch(new URL("/api/threads/invalid", server.url))).status).toBe(404);
+    expect(requests).toEqual([[root.uuid, reply.uuid]]);
+    const health = await (await fetch(new URL("/api/health", server.url))).json();
+    expect(health.buffered).toBe(1);
+    expect(health.total).toBe(1);
+    expect(health.comments[0].parentUuid).toBe(parent.uuid);
+    expect(health.comments[0].context[0].postedAt).toBe(root.postedAt.toISOString());
+  } finally {
     await server.stop();
   }
 });
@@ -247,6 +310,17 @@ describe("createScheduleSupplier", () => {
     // Still within the memory TTL — the store is not re-read either.
     await supplier();
     expect(activity.loads).toBe(1);
+  });
+
+  test("a fresh legacy snapshot cannot suppress the first TV guide refresh", async () => {
+    const stored = [programme(-60_000, 3_600_000, "Old channel slot")];
+    const { store, activity } = stubStore(JSON.stringify({ fetchedAt: Date.now(), programmes: stored }));
+    const current = { ...programme(-60_000, 3_600_000, "Special"), source: "tvweek" as const };
+    const supplier = createScheduleSupplier({ store, fetchGrid: async () => [current] });
+    expect(await supplier()).toEqual([current]);
+    expect(activity.saves).toHaveLength(1);
+    const offline = createScheduleSupplier({ store, fetchGrid: async () => [] });
+    expect((await offline())[0]?.title).toBe("Old channel slot");
   });
 
   test("a stale-but-relevant snapshot triggers a refresh and covers its failure", async () => {

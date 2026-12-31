@@ -5,6 +5,7 @@
  */
 
 import { BOILERPLATE_STEMS, entityPattern, matchEntityAt } from "./entities";
+import type { ProgrammeHints, ProgrammeReason } from "./programme-hints";
 
 export const STOPWORDS = new Set(
   ("the a an and or but if then than that this these those they them their there here "
@@ -24,13 +25,15 @@ export const STOPWORDS = new Set(
     + "via per cent vs versus amid etc teh "
     + "what who whom which why how where whose because while after before again once "
     + "he's she's it's i'm you're they're we're don't didn't doesn't isn't aren't wasn't "
-    + "can't won't wouldn't couldn't shouldn't he'd she'd they'd i've you've we've "
+    + "can't won't wouldn't couldn't shouldn't i'd you'd he'd she'd we'd they'd i've you've we've they've "
+    + "i'll you'll he'll she'll we'll they'll it'll that's there's here's what's let's "
     + "people country going think know say said want need make made good bad thing things "
     + "back way well own see look come came around really actually something someone "
     + "everything nothing anything please thanks thank yeah okay gonna wanna every always "
     + "never ever mean means give gives took take time long lot bit sure today tonight "
     + "probably maybe sometimes sometime quite pretty correct wrong agree agreed done says told tell let lets "
-    + "stand put keep keeps got getting "
+    + "stand put keep keeps got getting such next else anyway already "
+    + "cheers hello guys love loved loving funny haha amazing lovely brilliant great nice enjoy enjoying "
     // contraction stems left behind when a non-standard apostrophe splits the word
     + "doesn don didn isn aren wasn weren won wouldn couldn shouldn haven hasn hadn ain mustn "
     + "wont cant dont didnt doesnt isnt arent wasnt werent wouldnt couldnt shouldnt havent").split(/\s+/),
@@ -49,6 +52,8 @@ export interface Trend {
    * "Tory". Undefined for ordinary trends (they match their own word).
    */
   pattern?: string;
+  /** Which part of the active listing helped rank this topic. */
+  hint?: ProgrammeReason;
   /** Distinct voices (authors) behind this trend; <2 means single-voice filler. */
   authors?: number;
   /** Filler shown only to keep the row populated when little is trending; the UI mutes it. */
@@ -62,6 +67,7 @@ export interface TrendInput {
   postedAt: string;
   /** Distinct authors give a term breadth; one person can't manufacture a trend. */
   author?: string;
+  authorUuid?: string;
   /** Engagement signals — a liked/replied-to comment lifts the words it uses. */
   likes?: number;
   replies?: number;
@@ -82,7 +88,7 @@ export function termRegex(term: string, pattern?: string): RegExp {
 // "channel 4" alias could never fire at all. Only *standalone* runs, though:
 // "5th"/"5pm"/"70s" must not shed a bare "5" that mints a phantom "Saturday 5"
 // trend whose own matcher can't find it in the source text.
-const TOKEN = /[\p{L}][\p{L}\p{N}'']*|(?<![\p{L}\p{N}])\p{N}+(?![\p{L}\p{N}])/gu;
+export const TOPIC_TOKEN = /\p{L}[\p{L}\p{N}]*(?:['’][\p{L}\p{N}]+)*|(?<![\p{L}\p{N}])\p{N}+(?![\p{L}\p{N}])/gu;
 
 /**
  * Written numbers folded to digits for *comparison* — "Saturday Five" and
@@ -159,14 +165,18 @@ export function stripNonProse(body: string): string {
  * trend, and it turns "there's" into the stopword "there".
  */
 export function normalize(word: string): string {
-  const s = word.toLowerCase().replace(/['']s$/, "");
+  const s = word.toLowerCase().replaceAll("’", "'").replace(/'s$/, "");
   let stem = s;
   if (s.length > 4 && s.endsWith("ies")) stem = `${s.slice(0, -3)}y`;
   else if (s.length > 4 && /(?:s|x|z|ch|sh)es$/.test(s)) stem = s.slice(0, -2);
-  else if (s.length > 3 && s.endsWith("s") && !/(?:ss|us|is)$/.test(s)) stem = s.slice(0, -1);
+  else if (s.length > 3 && s !== "news" && s.endsWith("s") && !/(?:ss|us|is)$/.test(s)) stem = s.slice(0, -1);
   // Number fold last, so "fives" stems to "five" and lands on "5".
   return NUMBER_WORDS[stem] ?? stem;
 }
+
+// The detector tests stems, while some callers also test original words.
+// Keep "always" and "alway" (and "cheers" and "cheer") out of both paths.
+for (const word of [...STOPWORDS]) STOPWORDS.add(normalize(word));
 
 /** Capitalised but not SHOUTING — a rough proper-noun signal (names, places). */
 export function isCapitalized(word: string): boolean {
@@ -252,6 +262,8 @@ export interface TrendOptions {
    * likely the real topic. Detection weight only; never rendered.
    */
   corpus?: { stems: ReadonlySet<string>; phrases: ReadonlySet<string> };
+  /** Temporary title aliases, presenters and distinctive synopsis words. */
+  programme?: ProgrammeHints;
 }
 
 /**
@@ -274,6 +286,8 @@ export function computeTrends(comments: readonly TrendInput[], now: number, opti
   const limit = options.limit ?? 4;
   const minTrends = options.minTrends ?? 3;
   const corpus = options.corpus;
+  const programme = options.programme && options.programme.start <= now && now < options.programme.end
+    ? options.programme : undefined;
 
   /**
    * News-cycle boost for a stem key ("bbq", "andy burnham"). A full phrase
@@ -295,6 +309,7 @@ export function computeTrends(comments: readonly TrendInput[], now: number, opti
 
   interface ParsedComment {
     isRecent: boolean;
+    during: boolean;
     author: string;
     weight: number;
     cleanBody: string;
@@ -307,14 +322,16 @@ export function computeTrends(comments: readonly TrendInput[], now: number, opti
   const docCounts = new Map<string, number>();
 
   for (const c of comments) {
-    const age = now - new Date(c.postedAt).getTime();
-    if (age < 0 || age > priorMs) continue;
+    const posted = Date.parse(c.postedAt);
+    const age = now - posted;
+    if (!Number.isFinite(age) || age < 0 || age > priorMs) continue;
     const isRecent = age <= recentMs;
-    const author = c.author ?? "";
+    const during = !!programme && posted >= programme.start;
+    const author = c.authorUuid || c.author || "";
     // Diminishing engagement weight so a viral comment can't fully dominate.
     const weight = Math.min(6, (c.likes ?? 0) * 0.25 + (c.replies ?? 0) * 0.5);
     const cleanBody = stripNonProse(c.body);
-    const matches = [...cleanBody.matchAll(TOKEN)];
+    const matches = [...cleanBody.matchAll(TOPIC_TOKEN)];
     const tokens = matches.map((m) => m[0]);
     if (isRecent) {
       recentCommentCount += 1;
@@ -323,7 +340,7 @@ export function computeTrends(comments: readonly TrendInput[], now: number, opti
         docCounts.set(stem, (docCounts.get(stem) ?? 0) + 1);
       }
     }
-    parsed.push({ isRecent, author, weight, cleanBody, matches, tokens });
+    parsed.push({ isRecent, during, author, weight, cleanBody, matches, tokens });
   }
 
   const isBoilerplate = (stem: string): boolean => {
@@ -335,7 +352,7 @@ export function computeTrends(comments: readonly TrendInput[], now: number, opti
     return false;
   };
 
-  for (const { isRecent, author, weight, cleanBody, matches, tokens } of parsed) {
+  for (const { isRecent, during, author, weight, cleanBody, matches, tokens } of parsed) {
     // Known-entity pass first: greedily match curated aliases (longest wins),
     // canonicalise ("Tory" → "Conservative"), and mark the consumed token spans
     // so the generic passes below skip them. Entities count as strong topics
@@ -343,7 +360,10 @@ export function computeTrends(comments: readonly TrendInput[], now: number, opti
     const entIdx = new Set<number>();
     const seenEnt = new Set<string>();
     for (let i = 0; i < tokens.length; ) {
-      const hit = matchEntityAt(tokens, i);
+      const known = matchEntityAt(tokens, i);
+      const scheduled = during ? programme?.match(tokens, matches, i) : null;
+      // A complete known name wins over another host's first name.
+      const hit = scheduled && (!known || scheduled.length > known.length) ? scheduled : known;
       if (hit) {
         for (let k = i; k < i + hit.length; k++) entIdx.add(k);
         seenEnt.add(hit.canonical);
@@ -352,7 +372,12 @@ export function computeTrends(comments: readonly TrendInput[], now: number, opti
         i += 1;
       }
     }
-    for (const canonical of seenEnt) record(ent, canonical, canonical, { isRecent, author, weight, cap: true });
+    for (const canonical of seenEnt) {
+      // A title introduced by the guide earns the guide's small boost only.
+      // The separate proper-name bonus belongs to established entities.
+      const cap = !programme?.cues.has(canonical) || !!entityPattern(canonical);
+      record(ent, canonical, canonical, { isRecent, author, weight, cap });
+    }
 
     // Collect each unique stem once per comment, remembering a display spelling
     // and whether it showed up capitalised in an *informative* position — a
@@ -365,7 +390,7 @@ export function computeTrends(comments: readonly TrendInput[], now: number, opti
       if (!isContentWord(stem) || isBoilerplate(stem)) continue;
       const cap = isCapitalized(tokens[mi]!) && !isSentenceInitial(cleanBody, matches[mi]!.index!);
       const prev = seenUni.get(stem);
-      if (!prev) seenUni.set(stem, { display: tokens[mi]!, cap });
+      if (!prev) seenUni.set(stem, { display: tokens[mi]!.replace(/['’]s$/i, ""), cap });
       else if (cap) prev.cap = true;
     }
     for (const [stem, info] of seenUni) record(uni, stem, info.display, { isRecent, author, weight, cap: info.cap });
@@ -381,7 +406,9 @@ export function computeTrends(comments: readonly TrendInput[], now: number, opti
       if (!/^\s+$/.test(gap)) continue;
       const a = normalize(cur[0]);
       const b = normalize(next[0]);
-      if (!isPhrasePart(a) || !isPhrasePart(b) || isBoilerplate(a) || isBoilerplate(b)) continue;
+      if (!isPhrasePart(a) || !isPhrasePart(b)) continue;
+      const guided = during && programme?.titlePairs.has(a + " " + b);
+      if (!guided && (isBoilerplate(a) || isBoilerplate(b))) continue;
       if (!isContentWord(a) && !isContentWord(b)) continue; // "5 6" is not a topic
       const key = `${a} ${b}`;
       if (seenBi.has(key)) continue;
@@ -400,11 +427,9 @@ export function computeTrends(comments: readonly TrendInput[], now: number, opti
       });
     }
 
-    // Proper-noun trigrams: three consecutive Capitalised content words with
-    // whitespace-only gaps — a full name like "Muhammad Ziauddin Yusuf". These
-    // fold the overlapping name-bigrams ("Muhammad Ziauddin" + "Ziauddin Yusuf")
-    // into a single topic below. Restricted to capitalised runs so generic
-    // three-word phrases don't flood in.
+    // Proper names and phrases sharing two consecutive words with the
+    // programme. A supported phrase like "Happy New Year" can be shouted
+    // or lowercase, even when it briefly dominates the conversation.
     const seenTri = new Set<string>();
     for (let i = 0; i + 2 < matches.length; i++) {
       if (entIdx.has(i) || entIdx.has(i + 1) || entIdx.has(i + 2)) continue;
@@ -416,16 +441,19 @@ export function computeTrends(comments: readonly TrendInput[], now: number, opti
       if (!/^\s+$/.test(g1) || !/^\s+$/.test(g2)) continue;
       // A digit token is neutral in a name run — "Radio 5 Live" is one name.
       const capOrDigit = (w: string) => isCapitalized(w) || PURE_DIGITS.test(w);
-      if (!capOrDigit(t0[0]) || !capOrDigit(t1[0]) || !capOrDigit(t2[0])) continue;
+      const cap = capOrDigit(t0[0]) && capOrDigit(t1[0]) && capOrDigit(t2[0]);
+      if (!cap && (!during || !programme?.titlePairs.size)) continue;
       const a = normalize(t0[0]);
       const b = normalize(t1[0]);
       const d = normalize(t2[0]);
-      if (!isPhrasePart(a) || !isPhrasePart(b) || !isPhrasePart(d) || isBoilerplate(a) || isBoilerplate(b) || isBoilerplate(d)) continue;
+      const guided = during && (programme?.titlePairs.has(a + " " + b) || programme?.titlePairs.has(b + " " + d));
+      if (!guided && (!cap || isBoilerplate(a) || isBoilerplate(b) || isBoilerplate(d))) continue;
+      if (!isPhrasePart(a) || !isPhrasePart(b) || !isPhrasePart(d)) continue;
       if ([a, b, d].filter(isContentWord).length < 2) continue; // names need words
       const key = `${a} ${b} ${d}`;
       if (seenTri.has(key)) continue;
       seenTri.add(key);
-      record(tri, key, `${t0[0]} ${t1[0]} ${t2[0]}`, { isRecent, author, weight, cap: true });
+      record(tri, key, `${t0[0]} ${t1[0]} ${t2[0]}`, { isRecent, author, weight, cap });
     }
 
     // Connective phrases: two content words bridged by 1–2 stopwords joined only
@@ -713,7 +741,7 @@ export function computeTrends(comments: readonly TrendInput[], now: number, opti
       prior: s.prior,
       score: score(s) * corpusBoost(key.toLowerCase()),
       authors: s.authors.size,
-      pattern: entityPattern(key),
+      pattern: programme?.cues.get(key)?.pattern ?? entityPattern(key),
     };
     (s.recent >= 2 ? candidates : singles).push(trend);
   }
@@ -727,7 +755,25 @@ export function computeTrends(comments: readonly TrendInput[], now: number, opti
   // trend. Single-voice candidates and single-mention terms are filler: still
   // shown to keep the row from emptying when little is happening, but flagged
   // `weak` so the UI mutes them instead of passing them off as genuine trends.
-  const real = candidates.filter((t) => (t.authors ?? 0) >= 2).sort((a, b) => b.score - a.score);
+  const real = candidates.filter((t) => (t.authors ?? 0) >= 2);
+  if (programme) {
+    for (const t of real) {
+      const reason = programme.reason(t.word);
+      if (!reason) continue;
+      // At a handover, yesterday's comments can still be in the recent
+      // window. Require independent support during this slot before boosting.
+      const re = termRegex(t.word, t.pattern);
+      const voices = new Set<string>();
+      for (const c of parsed) {
+        if (c.during && c.isRecent && re.test(c.cleanBody)) voices.add(c.author);
+        if (voices.size >= 2) break;
+      }
+      if (voices.size < 2) continue;
+      t.hint = reason;
+      t.score *= reason === "Programme title" ? 1.25 : reason === "Presenter" ? 1.2 : 1.1;
+    }
+  }
+  real.sort((a, b) => b.score - a.score);
   const filler = [...candidates.filter((t) => (t.authors ?? 0) < 2), ...singles].sort((a, b) => b.score - a.score);
 
   const result = real.slice(0, limit);

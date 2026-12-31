@@ -11,8 +11,6 @@
   },
   "devDependencies": {
     "@types/bun": "latest",
-    "@types/d3-force": "^3.0.10",
-    "@types/d3-interpolate": "^3.0.4",
     "@types/d3-scale": "^4.0.9",
     "@types/d3-selection": "^3.0.11",
     "playwright": "^1.62.1"
@@ -21,14 +19,13 @@
     "typescript": "^5"
   },
   "dependencies": {
+    "@fontsource-variable/dm-sans": "^6.0.2",
+    "@fontsource-variable/newsreader": "^6.0.3",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.4",
     "@types/three": "^0.185.4",
-    "d3-force": "^3.0.0",
-    "d3-interpolate": "^3.0.1",
     "d3-scale": "^4.0.2",
     "d3-selection": "^3.0.0",
-    "framer-motion": "^13.1.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "three": "^0.185.1"

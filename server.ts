@@ -11,11 +11,12 @@
  * bundle directly (rolldown cannot parse that import, hence the split).
  */
 import { startCommentServer } from "./src/app-server";
-import { streamComments } from "./src/stream";
+import { createReplyReader, streamComments } from "./src/stream";
 import { GBNEWS_LIVE_CONTAINER_UUID, GBNEWS_SECTION_UUID } from "./src/viafoura";
 import { ASSETS } from "./web/frontend-assets.generated";
 
 const SNAPSHOT_SIZE = 40;
+const channel = { sectionUuid: GBNEWS_SECTION_UUID, containerUuid: GBNEWS_LIVE_CONTAINER_UUID };
 
 const server = startCommentServer({
   assets: ASSETS,
@@ -23,9 +24,10 @@ const server = startCommentServer({
   snapshotSize: SNAPSHOT_SIZE,
   containerUuid: GBNEWS_LIVE_CONTAINER_UUID,
   dev: false,
+  readReplies: createReplyReader(channel),
   source: streamComments({
-    sectionUuid: GBNEWS_SECTION_UUID,
-    containerUuid: GBNEWS_LIVE_CONTAINER_UUID,
+    ...channel,
+    includeContext: true,
     backfill: SNAPSHOT_SIZE,
   }),
 });

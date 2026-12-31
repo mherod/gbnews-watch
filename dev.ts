@@ -8,20 +8,31 @@
  */
 import html from "./web/index.html";
 import { startCommentServer } from "./src/app-server";
-import { streamComments } from "./src/stream";
+import { createReplyReader, streamComments } from "./src/stream";
 import { GBNEWS_LIVE_CONTAINER_UUID, GBNEWS_SECTION_UUID } from "./src/viafoura";
 
 const SNAPSHOT_SIZE = 40;
 
+// Bun keeps the HTTP listener and globalThis across --hot evaluations.
+// Retire the previous upstream subscription and room timers before reusing it.
+const dev = globalThis as typeof globalThis & { gbNewsSession?: AbortController };
+dev.gbNewsSession?.abort();
+dev.gbNewsSession = new AbortController();
+const { signal } = dev.gbNewsSession;
+const channel = { sectionUuid: GBNEWS_SECTION_UUID, containerUuid: GBNEWS_LIVE_CONTAINER_UUID };
+
 const server = startCommentServer({
   html,
+  signal,
   port: Number(Bun.env.PORT ?? 3000),
   snapshotSize: SNAPSHOT_SIZE,
   containerUuid: GBNEWS_LIVE_CONTAINER_UUID,
   dev: true,
+  readReplies: createReplyReader(channel),
   source: streamComments({
-    sectionUuid: GBNEWS_SECTION_UUID,
-    containerUuid: GBNEWS_LIVE_CONTAINER_UUID,
+    ...channel,
+    signal,
+    includeContext: true,
     backfill: SNAPSHOT_SIZE,
   }),
 });

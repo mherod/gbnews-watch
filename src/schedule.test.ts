@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { broadcastsAt } from "./airtime";
 import {
   deserializeSchedule,
   extractScheduleArray,
@@ -10,6 +11,7 @@ import {
   scheduleHorizon,
   serializeSchedule,
 } from "./schedule";
+import { parseTvListings, tvSchedule } from "./tv-listings";
 
 /**
  * Mirrors the live page byte-for-byte in the parts that matter: the array sits
@@ -142,6 +144,89 @@ describe("normalizeProgramme", () => {
     expect(normalizeProgramme(raw({ StartDateTime: "not a date" }))).toBeNull();
     expect(normalizeProgramme(raw({ ShowTitle: "" }))).toBeNull();
     expect(normalizeProgramme("not an object")).toBeNull();
+  });
+});
+
+describe("TV listings", () => {
+  const now = Date.parse("2026-12-31T23:08:00Z");
+  const channel = parseSchedulePage(page([
+    { ShowTitle: "Evening show", Presenters: ["Earlier host"], StartDateTime: "2026-12-31T20:00:00Z", EndDateTime: "2027-01-01T00:32:00Z" },
+    { ShowTitle: "New Year's Eve Live", ShowType: "Live", Description: "A special.", StartDateTime: "2027-01-01T00:33:00Z", EndDateTime: "2027-01-01T00:59:00Z" },
+    { ShowTitle: "GBN Tonight", StartDateTime: "2027-01-01T01:00:00Z", EndDateTime: "2027-01-01T01:59:00Z" },
+  ].map(p => JSON.stringify(p)).join(",")));
+  const row = (start: number, end: number, title: string) =>
+    `<li class="prog" data-s="${start}" data-e="${end}"><time>21:00</time><div class="prog-body"><a class="prog-title">${title}</a></div></li>`;
+  const guide = parseTvListings([
+    row(1798765200, 1798768800, "GBN Tonight Replay"),
+    row(1798747200, 1798750800, "Evening show"),
+    row(1798750800, 1798765200, "New Year&#x27;s Eve Live"),
+  ].join(""));
+
+  test("TV times supersede the channel's late NYE entry across midnight and cache restores", () => {
+    const fresh = tvSchedule(guide, channel, [], now);
+    const stored = serializeSchedule({ programmes: fresh, fetchedAt: now });
+    for (const grid of [fresh, deserializeSchedule(stored, now)!.programmes]) {
+      expect(grid).toHaveLength(3);
+      expect(grid[0]?.presenters).toEqual(["Earlier host"]);
+      expect(onAirAt(grid, new Date("2026-12-31T20:59:59Z"))?.title).toBe("Evening show");
+      expect(onAirAt(grid, new Date("2026-12-31T21:00:00Z"))?.title).toBe("New Year's Eve Live");
+      expect(onAirAt(grid, new Date(now))).toMatchObject({
+        date: "2026-12-31", source: "tvweek", type: "Live", description: "A special.", presenters: [],
+      });
+      expect(onAirAt(grid, new Date("2027-01-01T00:00:00Z"))?.title).toBe("New Year's Eve Live");
+      expect(onAirAt(grid, new Date("2027-01-01T00:59:59Z"))?.title).toBe("New Year's Eve Live");
+      expect(onAirAt(grid, new Date("2027-01-01T01:00:00Z"))).toMatchObject({ title: "GBN Tonight", type: "Replay" });
+      expect(grid.filter(p => p.start.getTime() > now).map(p => p.title)).toEqual(["GBN Tonight"]);
+    }
+  });
+
+  test("a guide outage or a new broadcast day retains the active TV slot", () => {
+    const cached = tvSchedule(guide, channel, [], now);
+    const midnight = Date.parse("2027-01-01T00:00:00Z");
+    for (const rows of [[], guide.slice(2)]) {
+      const grid = tvSchedule(rows, channel, cached, midnight);
+      expect(onAirAt(grid, new Date(midnight))).toEqual(cached[1]!);
+      expect(grid.filter(p => p.title === "GBN Tonight")).toHaveLength(1);
+    }
+    expect(tvSchedule([], channel, [], now)).toEqual(channel);
+  });
+
+  test("the page skips zero-duration slots and flips at the same second as the API", () => {
+    const grid = tvSchedule(guide, channel, [], now);
+    const wire = grid.map(programmeToWire).reverse();
+    const at = "2027-01-01T00:15:00Z";
+    wire.unshift({ ...wire[0]!, title: "Continuity", start: at, end: at });
+    const end = Date.parse("2027-01-01T01:00:00Z");
+    const before = broadcastsAt(wire, end - 1);
+    expect(broadcastsAt(wire, now).nextUp?.title).toBe("GBN Tonight");
+    expect(before.onAir?.title).toBe(onAirAt(grid, new Date(end - 1))?.title);
+    expect(broadcastsAt(wire, end).onAir).toEqual(before.nextUp);
+    expect(broadcastsAt(wire, end).nextUp).toBeUndefined();
+  });
+
+  test("isolates guide times from unrelated metadata and accepts a revised listing", () => {
+    const cached = tvSchedule(guide, channel, [], now);
+    const revised = [{ ...guide[1]!, title: "Replacement" }];
+    const active = onAirAt(tvSchedule(revised, channel, cached, now), new Date(now));
+    expect(active).toMatchObject({ title: "Replacement", description: "", presenters: [], source: "tvweek" });
+    expect(onAirAt(tvSchedule(guide, [], cached, now), new Date(now))?.description).toBe("A special.");
+  });
+
+  test("a partial guide retains channel coverage up to the TV boundary", () => {
+    const grid = tvSchedule([guide[1]!], channel, [], now);
+    expect(grid.map(p => p.source)).toEqual(["gbnews", "tvweek", "gbnews"]);
+    expect(grid[0]?.end).toEqual(grid[1]!.start);
+    expect(onAirAt(grid, new Date(now))?.title).toBe("New Year's Eve Live");
+    const noChannel = tvSchedule([guide[1]!], [], grid, now);
+    expect(noChannel[2]?.title).toBe("GBN Tonight");
+  });
+
+  test("ignores malformed rows and uses the UK calendar date in summer", () => {
+    const start = Date.parse("2026-06-30T23:30:00Z") / 1000;
+    const rows = parseTvListings(row(start, start + 1800, "News &amp; <b>Views</b>") +
+      row(3, 3, "No duration") + row(4, 3, "Backwards") + row(NaN, 5, "Invalid") + row(1, 2, " "));
+    expect(rows).toHaveLength(1);
+    expect(tvSchedule(rows, [])[0]).toMatchObject({ title: "News & Views", date: "2026-07-01" });
   });
 });
 
