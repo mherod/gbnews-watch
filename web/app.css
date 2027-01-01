@@ -408,6 +408,60 @@ h1 em { font-weight: 640; }
   overscroll-behavior: contain;
 }
 .caption-tip[role="group"] .caption-tip__content { touch-action: pan-y pinch-zoom; }
+.mention-timeline {
+  flex: none;
+  position: relative;
+  margin: 0 clamp(0.85rem, 4vw, 1rem);
+  padding-bottom: 0.5rem;
+  min-height: 44px;
+  color: var(--muted);
+}
+.mention-timeline svg { overflow: visible; }
+.mention-timeline__future { stroke: currentColor; stroke-width: 1; stroke-dasharray: 3 5; }
+.mention-timeline__missing { stroke: currentColor; stroke-width: 1.5; stroke-dasharray: 1 3; }
+.mention-timeline__elapsed { stroke: currentColor; stroke-width: 1.5; }
+.mention-timeline__tick { stroke: var(--accent); stroke-width: 2.5; stroke-linecap: round; }
+.mention-timeline__selected { fill: var(--panel); stroke: var(--accent); stroke-width: 3; }
+.mention-timeline__labels {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  font: 500 var(--label)/1.25 var(--mono);
+}
+.mention-timeline__now {
+  position: absolute;
+  left: clamp(4rem, var(--live), 100% - 4rem);
+  transform: translateX(-50%);
+  color: var(--ink);
+  font: 600 var(--label)/1.25 "DM Sans", sans-serif;
+}
+/* Only the label moves away from the ends. The pointer stays on the live time. */
+.mention-timeline__labels::before {
+  content: "";
+  position: absolute;
+  bottom: 100%;
+  left: var(--live);
+  transform: translateX(-50%);
+  border: 4px solid transparent;
+  border-bottom-color: var(--ink);
+}
+.mention-timeline input {
+  appearance: none;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  cursor: pointer;
+  opacity: 0;
+  touch-action: pan-y pinch-zoom;
+}
+/* The visible handle snaps to a real cue. Give the native range the full
+   width of the axis, including both ends, for pointer and touch input. */
+.mention-timeline input::-webkit-slider-thumb { appearance: none; width: 1px; height: 44px; }
+.mention-timeline input::-moz-range-thumb { width: 1px; height: 44px; border: 0; }
+.mention-timeline:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 3px; }
+.caption-tip[data-side="below"] .mention-timeline { order: -1; padding: 0.5rem 0 0; }
 .caption-tip__steps {
   flex: none;
   display: grid;
@@ -421,7 +475,7 @@ h1 em { font-weight: 640; }
   font-variant-numeric: tabular-nums;
 }
 .caption-tip[data-side="below"] .caption-tip__steps {
-  order: -1;
+  order: -2;
   border-top: 0;
   border-bottom: 1px solid var(--rule);
 }
@@ -503,6 +557,21 @@ h1 em { font-weight: 640; }
   .caption-tip { width: min(40rem, 100vw - 1.5rem); }
   .caption-tip__content { padding-block: 0.625rem; }
   .caption-tip p { margin-top: 0.375rem; line-height: 1.25; }
+}
+@media (max-height: 30rem) and (min-width: 32rem) {
+  /* Leave space for the words themselves on phones in landscape. */
+  .caption-tip:not([hidden])[role="group"]:has(.mention-timeline) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+  .caption-tip[role="group"][data-side="below"]:has(.mention-timeline) {
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .caption-tip__content { grid-column: 1 / -1; }
+  .caption-tip[role="group"] .mention-timeline { grid-column: 1; padding-block: 0.25rem; }
+  .caption-tip:has(.mention-timeline) .caption-tip__steps { grid-column: 2; order: 0; border: 0; }
+  .caption-tip[data-side="below"]:has(.mention-timeline) .caption-tip__steps { order: -1; }
 }
 @media (max-height: 22rem) {
   .caption-tip__content { padding-block: 0.375rem; }

@@ -52,7 +52,10 @@ someone hits send.
   keyboard, to see the matching words in context and the UK broadcast time.
   The preview shows up to 140 characters on each side of the match and can
   include a neighbouring sentence when the phrase starts or ends a thought.
-  It opens on the newest mention. When there are several, use **Earlier**
+  It opens on the newest mention. The timeline spans the scheduled show.
+  Each tick marks a mention, the ring marks the selected quote and the
+  dashed line shows the time still to air. Tap or drag along the line to
+  jump to the nearest mention. For mentions close together, use **Earlier**
   and **Later**, the left and right arrow keys, or swipe across the quote.
   Swipe right to go back and left to go forward. New captions leave the
   selected quote in place. You can browse back to the opening even if

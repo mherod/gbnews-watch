@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mentionIndex, swipeStep, trendPreview } from "./trend-preview";
+import { mentionIndex, mentionTimeline, nearestMentionIndex, swipeStep, trendPreview } from "./trend-preview";
 
 test("tapping a subtitle keeps it open until a second tap or dismissal", () => {
   const tap = { type: "toggle", word: "EU" } as const;
@@ -63,4 +63,47 @@ test("a horizontal flick goes back or forward, a tap or vertical drag stays put"
   for (const [dx, dy] of [[0, 0], [15, -1], [60, 80], [-40, -35]] as const) {
     expect(swipeStep(dx, dy)).toBe(0);
   }
+});
+
+const start = Date.parse("2026-12-31T23:00:00Z");
+const minute = 60_000;
+const programme = { start, end: start + 120 * minute };
+const minutesIn = (...minutes: number[]) => minutes.map(m => ({ at: start + m * minute }));
+
+test("timeline positions use the scheduled programme across midnight and stay put as time advances", () => {
+  const mentions = minutesIn(0, 6, 30, 90);
+  const first = mentionTimeline(mentions, programme, start + 96 * minute);
+  expect(first).toEqual({ positions: [0, 5, 25, 75], available: 0, live: 80 });
+  const next = mentionTimeline(minutesIn(0, 6, 30, 90, 114), programme, start + 117 * minute);
+  expect(next?.positions.slice(0, 4)).toEqual(first?.positions);
+  expect(next?.positions[4]).toBe(95);
+  expect(next?.live).toBe(97.5);
+});
+
+test("a single mention and late captions keep their place on the full programme scale", () => {
+  const when = start + 72 * minute;
+  const late = mentionTimeline(minutesIn(60), programme, when, start + 30 * minute);
+  expect(late).toEqual({ positions: [50], available: 25, live: 60 });
+  expect(mentionTimeline(minutesIn(60), programme, when)?.positions).toEqual(late?.positions);
+  expect(mentionTimeline(minutesIn(60), programme, start + 60 * minute - 500)?.live).toBe(50);
+});
+
+test("missing, expired and out-of-programme data cannot turn into a mark at either edge", () => {
+  const live = start + minute;
+  expect(mentionTimeline([], programme, live)).toBeUndefined();
+  expect(mentionTimeline(minutesIn(0), programme, start - 1)).toBeUndefined();
+  expect(mentionTimeline(minutesIn(0), programme, programme.end)).toBeUndefined();
+  expect(mentionTimeline(minutesIn(0), { start, end: start }, start)).toBeUndefined();
+  for (const m of [-1, 120, NaN]) expect(mentionTimeline(minutesIn(m), programme, live)).toBeUndefined();
+});
+
+test("scrubbing snaps to the nearest time, preserving distinct closely spaced mentions", () => {
+  const mentions = minutesIn(10, 20, 20.05, 20.1, 80);
+  const at = (m: number) => nearestMentionIndex(mentions, start + m * minute);
+  expect([0, 10, 15, 16, 20.04, 20.07, 20.1, 26, 51, 120].map(at)).toEqual([0, 0, 0, 1, 2, 2, 3, 3, 4, 4]);
+  const chart = mentionTimeline(mentions, programme, start + 85 * minute)!;
+  expect(chart.positions).toHaveLength(mentions.length);
+  for (const [i, x] of chart.positions.entries()) expect(at(x / 100 * 120)).toBe(i);
+  expect(nearestMentionIndex([], start)).toBe(-1);
+  expect(nearestMentionIndex(minutesIn(20), start)).toBe(0);
 });

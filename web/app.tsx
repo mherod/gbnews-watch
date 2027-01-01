@@ -350,12 +350,12 @@ function Sparkline({ postedAt, now }: { postedAt: number[]; now: number }) {
 }
 
 // ---------------------------------------------------------------- header
-function Trends({ trends, filter, onToggle, emoji, programmeTitle, programme, captions }: {
+function Trends({ trends, filter, onToggle, emoji, programme, captions, now }: {
   trends: Trend[];
   filter: string | null;
   onToggle: (word: string) => void;
   emoji: EmojiCount[];
-  programmeTitle?: string;
+  now: number;
   programme: ProgrammeHints;
   captions: CaptionLine[];
 }) {
@@ -411,7 +411,7 @@ function Trends({ trends, filter, onToggle, emoji, programmeTitle, programme, ca
         <div className="trends__chips" ref={row}>
           <div className="trends__track">
             {trends.map(t => (
-              <TrendChip key={t.word} trend={t} move={moves.get(t.word)} programmeTitle={programmeTitle}
+              <TrendChip key={t.word} trend={t} move={moves.get(t.word)} programme={programme} now={now}
                 open={preview?.word === t.word} dispatchPreview={dispatchPreview}
                 mentions={mentions.get(t.word) ?? []} coverageStart={coverageStart} selectedAt={preview?.at}
                 active={filter?.toLowerCase() === t.word.toLowerCase()} onToggle={onToggle} />
@@ -740,7 +740,7 @@ function App() {
           <OnAir programme={onAir} next={nextUp} now={now} />
           <Captions lines={captions} now={now} />
           <Trends trends={trends} filter={filter} onToggle={toggleFilter} emoji={emoji}
-            programmeTitle={onAir?.title} programme={programme} captions={captions} />
+            now={now} programme={programme} captions={captions} />
           <div ref={conversation} className="conversation" data-view={mobileRoom ? "room" : "feed"}>
             <div className="feed-tools">
               <div className="feed-tools__row">

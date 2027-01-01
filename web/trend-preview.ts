@@ -1,3 +1,6 @@
+import { scaleLinear } from "d3-scale";
+import type { CaptionWindow } from "../src/wire";
+
 type Preview = { word: string; pinned: boolean; at?: number } | null;
 export type PreviewAction =
   | { type: "hover" | "focus" | "toggle" | "leave" | "dismiss"; word: string }
@@ -22,6 +25,27 @@ export function trendPreview(current: Preview, action: PreviewAction): Preview {
 export function mentionIndex(mentions: readonly { at: number }[], at?: number) {
   const index = at === undefined ? -1 : mentions.findIndex(m => m.at >= at);
   return index < 0 ? mentions.length - 1 : index;
+}
+
+/** A tap in a gap picks the nearer broadcast, with ties going to the earlier one. */
+export function nearestMentionIndex(mentions: readonly { at: number }[], at: number) {
+  const next = mentionIndex(mentions, at);
+  return next > 0 && at - mentions[next - 1]!.at <= mentions[next]!.at - at ? next - 1 : next;
+}
+
+/** The scale stays fixed as the programme advances or earlier captions arrive.
+ * A late start changes the available section, never the position of a quote. */
+export function mentionTimeline(
+  mentions: readonly { at: number }[], { start, end }: CaptionWindow, now: number, coverageStart = start,
+) {
+  if (!mentions.length || !(start <= now && now < end)) return;
+  if (mentions.some(({ at }) => !(start <= at && at < end))) return;
+  const percent = scaleLinear([start, end], [0, 100]).clamp(true);
+  return {
+    positions: mentions.map(({ at }) => percent(at)),
+    available: percent(Math.min(coverageStart, mentions[0]!.at)),
+    live: percent(Math.max(now, mentions.at(-1)!.at)),
+  };
 }
 
 /** Leave taps, scrolling and diagonal drags to the browser. */
