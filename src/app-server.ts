@@ -14,9 +14,15 @@ import type { createReplyReader, StreamEvent, StreamedComment } from "./stream";
 import { computeTrends } from "./trending";
 import { programmeHints } from "./programme-hints";
 import { registerPresenterEntities } from "./entities";
-import type { ServerMessage, Stats, WireComment } from "./wire";
+import type { CaptionLine, ServerMessage, Stats, WireComment } from "./wire";
 
 const TOPIC = "comments";
+
+/** About ten minutes of speech for /api/captions. */
+const CAPTION_BUFFER = 200;
+/** A new tab is handed the end of the conversation, and nothing that has gone cold. */
+const CAPTION_SNAPSHOT = 8;
+const CAPTION_FRESH_MS = 2 * 60_000;
 
 /**
  * News-cycle vocabulary from the site's own RSS feed, used by the client to
@@ -154,6 +160,8 @@ let defaultScheduleSupplier: (() => Promise<Programme[]>) | null = null;
 export interface CommentServerOptions {
   /** Anything that yields stream events — the live feed, or a stub in tests. */
   source: AsyncIterable<StreamEvent>;
+  /** Subtitles for the programme on air. Leave out to run without them. */
+  captions?: AsyncIterable<CaptionLine>;
   /** Retire this producer without closing Bun's shared hot-reload listener. */
   signal?: AbortSignal;
   /** A reader scoped to this channel, separate from live posts. */
@@ -273,6 +281,7 @@ export function startCommentServer(options: CommentServerOptions): CommentServer
         })));
 
   const recent: WireComment[] = [];
+  const spoken: CaptionLine[] = [];
   /**
    * When each comment was *posted*, not when we saw it — the startup backfill
    * arrives at once but spans the preceding minutes, and stamping it with the
@@ -371,6 +380,8 @@ export function startCommentServer(options: CommentServerOptions): CommentServer
       "/": indexRoute,
       "/api/health": () =>
         Response.json({ ok: true, container: containerUuid, buffered: recent.length, comments: recent, ...stats() }),
+      "/api/captions": () =>
+        Response.json({ captions: spoken }, { headers: { "Cache-Control": "no-store" } }),
       "/api/threads/:id": {
         GET: async request => {
           const thread = request.params.id;
@@ -429,7 +440,10 @@ export function startCommentServer(options: CommentServerOptions): CommentServer
       idleTimeout: IDLE_TIMEOUT_SECONDS,
       open(ws) {
         ws.subscribe(TOPIC);
-        const snapshot: ServerMessage = { type: "snapshot", comments: recent, stats: stats() };
+        const fresh = spoken.filter(line => Date.now() - Date.parse(line.at) < CAPTION_FRESH_MS);
+        const snapshot: ServerMessage = {
+          type: "snapshot", comments: recent, captions: fresh.slice(-CAPTION_SNAPSHOT), stats: stats(),
+        };
         ws.send(JSON.stringify(snapshot));
       },
       close(ws) {
@@ -456,6 +470,21 @@ export function startCommentServer(options: CommentServerOptions): CommentServer
   if (signal?.aborted) retire();
   else signal?.addEventListener("abort", retire, { once: true });
   const finished = stopped ? Promise.resolve() : pump();
+  if (!stopped && options.captions) void relayCaptions(options.captions);
+
+  /** Separate from the comments, so a subtitle fault can never stall the feed. */
+  async function relayCaptions(lines: AsyncIterable<CaptionLine>) {
+    try {
+      for await (const caption of lines) {
+        if (stopped) return;
+        spoken.push(caption);
+        if (spoken.length > CAPTION_BUFFER) spoken.shift();
+        publish({ type: "caption", caption, stats: stats() });
+      }
+    } catch (error) {
+      console.warn("subtitles stopped:", error);
+    }
+  }
 
   async function pump() {
     for await (const event of source) {

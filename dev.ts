@@ -8,6 +8,7 @@
  */
 import html from "./web/index.html";
 import { startCommentServer } from "./src/app-server";
+import { liveCaptions } from "./src/captions";
 import { createReplyReader, streamComments } from "./src/stream";
 import { GBNEWS_LIVE_CONTAINER_UUID, GBNEWS_SECTION_UUID } from "./src/viafoura";
 
@@ -29,6 +30,7 @@ const server = startCommentServer({
   containerUuid: GBNEWS_LIVE_CONTAINER_UUID,
   dev: true,
   readReplies: createReplyReader(channel),
+  captions: liveCaptions(signal),
   source: streamComments({
     ...channel,
     signal,

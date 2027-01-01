@@ -13,7 +13,7 @@ import { createRoot } from "react-dom/client";
 import type { WireProgramme } from "../src/schedule";
 import { broadcastsAt } from "../src/airtime";
 import { programmeHints, type ProgrammeHints } from "../src/programme-hints";
-import type { ServerMessage, Stats, WireComment } from "../src/wire";
+import type { CaptionLine, ServerMessage, Stats, WireComment } from "../src/wire";
 import { computeTrends, mergeStickyTrends, termRegex, type StickyEntry, type Trend } from "../src/trending";
 import { roomMood, type Mood } from "../src/sentiment";
 import { isEmoji, topEmoji, type EmojiCount } from "../src/emoji";
@@ -26,6 +26,7 @@ import {
   type TopicMemory,
 } from "../src/memory";
 import { canonicalTopic, entityPattern, registerPresenterEntities } from "../src/entities";
+import { Captions } from "./captions";
 import type { HlTerm } from "./comment";
 import { ConversationThread } from "./thread";
 import { groupThreads, matchesFilter, relatedTopics, threadMatches, topicIndex, usefulTopic } from "./threads";
@@ -46,6 +47,7 @@ const ROOM_POLL_MS = 8_000;
 const SCHEDULE_POLL_MS = 5 * 60_000;
 
 const FEED_LIMIT = 150;
+const CAPTION_LIMIT = 8;
 /** Rolling window the activity sparkline covers. */
 const SPARK_WINDOW_MS = 90_000;
 const SPARK_BUCKETS = 30;
@@ -62,6 +64,7 @@ function dedupe(comments: WireComment[]): WireComment[] {
 
 interface FeedState {
   comments: WireComment[];
+  captions: CaptionLine[];
   stats: Stats;
   connected: boolean;
   postedAt: number[];
@@ -70,6 +73,7 @@ interface FeedState {
 
 function useCommentFeed(): FeedState {
   const [comments, setComments] = useState<WireComment[]>([]);
+  const [captions, setCaptions] = useState<CaptionLine[]>([]);
   const [stats, setStats] = useState<Stats>({ total: 0, perMinute: 0, upstream: "connecting", clients: 0 });
   const [connected, setConnected] = useState(false);
   const postedAt = useMemo(() => comments.map(c => Date.parse(c.postedAt)), [comments]);
@@ -120,7 +124,13 @@ function useCommentFeed(): FeedState {
       socket.onmessage = (event) => {
         const message: ServerMessage = JSON.parse(event.data);
         setStats(message.stats);
-        if (message.type === "snapshot") setComments(dedupe(message.comments).slice(0, FEED_LIMIT));
+        if (message.type === "snapshot") {
+          setComments(dedupe(message.comments).slice(0, FEED_LIMIT));
+          setCaptions(message.captions);
+        }
+        if (message.type === "caption") {
+          setCaptions(current => [...current, message.caption].slice(-CAPTION_LIMIT));
+        }
         if (message.type === "comment") {
           const incoming = message.comment;
           setComments((current) => {
@@ -164,7 +174,7 @@ function useCommentFeed(): FeedState {
     };
   }, []);
 
-  return { comments, stats, connected, postedAt, peakPerMinute };
+  return { comments, captions, stats, connected, postedAt, peakPerMinute };
 }
 
 /** Shared 1s clock so relative times stay fresh without per-comment timers. */
@@ -473,7 +483,7 @@ function RoomStats({ stats, postedAt, now, peak, mood, host, verdict, share }: {
 // ---------------------------------------------------------------- app
 
 function App() {
-  const { comments: live, stats, connected, postedAt, peakPerMinute } = useCommentFeed();
+  const { comments: live, captions, stats, connected, postedAt, peakPerMinute } = useCommentFeed();
   const [mobileRoom, setMobileRoom] = useState(false);
   const now = useNow(1000);
   const corpus = useCorpus();
@@ -725,6 +735,7 @@ function App() {
       <main className="reader" ref={reader}>
         <div className="wrap">
           <OnAir programme={onAir} next={nextUp} now={now} />
+          <Captions lines={captions} now={now} />
           <Trends trends={trends} filter={filter} onToggle={toggleFilter} emoji={emoji} programmeTitle={onAir?.title} />
           <div ref={conversation} className="conversation" data-view={mobileRoom ? "room" : "feed"}>
             <div className="feed-tools">

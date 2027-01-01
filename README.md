@@ -28,7 +28,8 @@ someone hits send.
 | Route | |
 | --- | --- |
 | `/` | the live feed UI |
-| `/ws` | websocket — a snapshot on connect, then one message per comment |
+| `/ws` | websocket — a snapshot on connect, then one message per comment or subtitle line |
+| `/api/captions` | the last ten minutes or so of subtitles, each with its broadcast time |
 | `/api/health` | buffered count, comments/min, upstream state, connected tabs |
 | `/api/schedule` | the broadcast grid, plus the programme on air right now |
 | `/api/threads/:id?from=<cursor>` | a page of visible replies to a comment, plus an optional cursor for the next page |
@@ -39,6 +40,9 @@ someone hits send.
 
 - **On air** shows the current and next programmes in UK time. Select the
   times to open the guide that supplied them.
+- **Subtitles** show what is being said on air, a few seconds behind the
+  broadcast. YouTube's speech recognition writes them, misheard names
+  included. The bar appears once there is something to show.
 - **Trending** shows topics mentioned by at least two accounts. A TV icon
   means the programme title or description helped rank the topic. A microphone
   marks a presenter match. Select a topic or emoji to filter the conversation.
@@ -69,6 +73,7 @@ the feed works fully. Persistence is an environment decision, not a code one:
 | `PORT` | `3000` | Where the server listens. |
 | `KV_REST_API_URL` + `KV_REST_API_TOKEN` | — | Room memory and schedule snapshots go to Upstash over REST — preferred on serverless, where a stateless request can't go stale between invocations. Vercel's Upstash integration sets both. |
 | `REDIS_URL` (or `KV_URL`) | — | The same snapshots over Redis TCP, `rediss://` TLS included. |
+| `YOUTUBE_VIDEO_ID` | the 24/7 stream | The YouTube live stream to read subtitles from. Change it if GB News replaces the stream. |
 | `ROOM_MEMORY_FILE` | `.room-memory.json` (dev) | Path for the room memory's file store, and permission to use the file backend outside dev. Upstash/Redis still win when configured. |
 
 The first match wins: Upstash REST → Redis → a JSON file (dev, where the
@@ -163,6 +168,23 @@ Three things also behave differently at runtime in production:
   instance alive. A feed nobody is watching bills nothing only if nobody has a
   tab open.
 
+### Subtitles need a second server
+
+YouTube answers Vercel with "Sign in to confirm you're not a bot", so the
+deployed site cannot read the captions itself. Any copy of this server on an
+ordinary connection can. Give it the same `KV_REST_API_URL` and
+`KV_REST_API_TOKEN` (or `REDIS_URL`) as the deployment, and it shares each line
+through that store while it runs:
+
+```bash
+bun run start      # or bun run dev
+```
+
+The site shows subtitles for as long as that server is running and carries on
+without them when it stops. Sharing costs about one store command for every
+five seconds of speech, and each Vercel instance with a tab open reads every
+four seconds.
+
 If you would rather have the shared-upstream model and flat pricing, this same
 server runs unchanged on any host that keeps a process alive — `bun run start`
 behind a reverse proxy is the whole deployment.
@@ -174,6 +196,7 @@ behind a reverse proxy is the whole deployment.
 | `src/viafoura.ts` | REST client — comments, replies, user lookups, container resolution |
 | `src/realtime.ts` | the websocket subscription and its reconnect loop |
 | `src/stream.ts` | merges both sources into one de-duplicated stream |
+| `src/captions.ts` | live subtitles — finding, following and sharing them |
 | `src/thread-context.ts` | bounded cache of public original comments and immediate parents |
 | `src/schedule.ts`, `src/tv-listings.ts`, `src/airtime.ts` | TV listings, channel metadata and programme boundaries |
 | `src/programme-hints.ts` | temporary aliases and vocabulary for the current programme |
@@ -342,6 +365,22 @@ re-checks that horizon for backends without native expiry. "On air now" is
 computed per request from the cached copy, and a failed or empty refresh
 keeps serving the previous grid — memory first, then store — for as long as
 one exists.
+
+### Subtitles
+
+YouTube publishes its live captions as a WebVTT playlist of six five-second
+segments, each arriving about three seconds after it ends. `captions.ts` checks
+it every two seconds and turns cue times into broadcast times. A cue that
+crosses a segment boundary is written in both, so matching words with touching
+times count once, while the same words after a gap are kept.
+
+The playlist's address comes from YouTube's unofficial player API, using the
+same client that yt-dlp uses. It is tied to one IP address and expires after
+about six hours. When it stops answering, or a minute passes with no new
+segment, the server looks for a new one and waits longer after each failure.
+If that lookup ever breaks for good, compare `CLIENT` with yt-dlp's `visionos`
+entry first. Only the 24/7 stream carries captions. The per-show streams on the
+same channel have none.
 
 ### Container UUIDs
 

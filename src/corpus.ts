@@ -37,7 +37,7 @@ const ENTITIES: Record<string, string> = {
   "&apos;": "'",
 };
 
-function decodeEntities(s: string): string {
+export function decodeEntities(s: string): string {
   return s
     .replace(/&(?:amp|lt|gt|quot|apos|#39);/g, (m) => ENTITIES[m] ?? m)
     .replace(/&#(\d+);/g, (_, code) => String.fromCharCode(Number(code)));

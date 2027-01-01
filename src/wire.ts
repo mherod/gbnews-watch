@@ -6,6 +6,12 @@ export interface WireComment extends WireRecord {
   context?: WireRecord[];
 }
 
+/** One subtitle line. `at` is when it was broadcast, and is unique per line. */
+export interface CaptionLine {
+  at: string;
+  text: string;
+}
+
 export interface Stats {
   /** Comments seen since the server started. */
   total: number;
@@ -15,6 +21,7 @@ export interface Stats {
 }
 
 export type ServerMessage =
-  | { type: "snapshot"; comments: WireComment[]; stats: Stats }
+  | { type: "snapshot"; comments: WireComment[]; captions: CaptionLine[]; stats: Stats }
+  | { type: "caption"; caption: CaptionLine; stats: Stats }
   | { type: "comment"; comment: WireComment; stats: Stats }
   | { type: "status"; text?: string; stats: Stats };

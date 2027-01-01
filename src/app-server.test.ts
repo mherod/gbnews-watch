@@ -125,6 +125,46 @@ test("a connecting tab gets a snapshot, then each new comment", async () => {
   }
 });
 
+test("subtitles reach open tabs, and a new tab gets only what was just said", async () => {
+  const source = controllableSource();
+  const now = Date.now();
+  const line = (secondsAgo: number, text: string) => ({ at: new Date(now - secondsAgo * 1000).toISOString(), text });
+  const more = Promise.withResolvers<void>();
+  const server = startCommentServer({
+    html: new Response("ok"), port: 0, source, roomStore: null,
+    captions: (async function* () {
+      yield line(600, "before the break");
+      yield line(3, "welcome back");
+      await more.promise;
+      yield line(0, "our top story");
+      throw new Error("the captions broke");
+    })(),
+  });
+  try {
+    await Bun.sleep(10);
+    const socket = new WebSocket(`ws://localhost:${server.port}/ws`);
+    const snapshot = await nextMessage(socket);
+    if (snapshot.type !== "snapshot") throw new Error("expected a snapshot");
+    expect(snapshot.captions.map(c => c.text)).toEqual(["welcome back"]);
+
+    const arriving = nextMessage(socket);
+    more.resolve();
+    expect(await arriving).toMatchObject({ type: "caption", caption: { text: "our top story" } });
+
+    const { captions } = await (await fetch(new URL("/api/captions", server.url))).json();
+    expect(captions.map((c: { text: string }) => c.text)).toEqual(["before the break", "welcome back", "our top story"]);
+
+    // Losing the subtitles leaves the comments running.
+    const posted = nextMessage(socket);
+    source.emit({ type: "comment", comment: comment() });
+    expect((await posted).type).toBe("comment");
+    socket.close();
+  } finally {
+    source.end();
+    await server.stop();
+  }
+});
+
 test("context and reply history preserve parent IDs without inflating live activity", async () => {
   const source = controllableSource();
   const root = comment();

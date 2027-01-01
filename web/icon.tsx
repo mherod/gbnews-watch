@@ -1,5 +1,6 @@
 const paths = {
   tv: "M4 5h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM8 21h8",
+  captions: "M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM6 11.5h4m3 0h5M6 15h7m3 0h2",
   arrow: "M5 12h14m-6-6 6 6-6 6",
   external: "M6 18 18 6M7 6h11v11",
   up: "M12 20V4m-7 7 7-7 7 7",

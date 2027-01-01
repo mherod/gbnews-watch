@@ -281,6 +281,43 @@ h1 em { font-weight: 640; }
 }
 .london-skyline { width: 100%; height: 100%; }
 
+/* What is being said on air. The height is fixed and the newest line sits at
+   the bottom, like subtitles on a screen. */
+.captions {
+  display: flex;
+  align-items: start;
+  gap: 1.3rem;
+  padding-block: 0.875rem;
+  border-bottom: 1px solid var(--line);
+}
+.captions__label, .captions__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 1.6rem;
+  font-size: var(--small);
+  font-weight: 650;
+}
+.captions__label svg { color: var(--accent); }
+.captions__text {
+  flex: 1;
+  min-width: 0;
+  height: 4.8rem;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  line-height: 1.6rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.captions__text[hidden] { display: none; }
+.captions__text p:last-child:not(.quiet) { color: var(--ink); font-weight: 560; }
+.captions__text .quiet { line-height: inherit; margin-bottom: auto; }
+.captions__toggle { margin-inline-start: auto; color: var(--muted); font-weight: 550; font-size: var(--caption); }
+.captions__toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+.captions__toggle:hover { color: var(--ink); }
+
 /* One bar for topic, presenter and emoji filters. */
 .trends {
   display: flex;
@@ -712,7 +749,9 @@ h1 em { font-weight: 640; }
   .onair__desc { grid-area: 3 / 1 / 4 / -1; overflow-wrap: anywhere; }
   .onair__next { grid-area: 4 / 1 / 5 / -1; flex-wrap: wrap; gap: 0.3rem 0.6rem; overflow-wrap: anywhere; }
   .trends__label { font-size: 0; gap: 0; }
-  .trends { gap: 0.6rem; }
+  .trends, .captions { gap: 0.6rem; }
+  .captions__label span { display: none; }
+  .captions__text { height: 6rem; font-size: 0.9375rem; line-height: 1.5rem; }
   .thread { --space: 1.05rem; --avatar-gap: 0.65rem; --avatar-size: 2.125rem; --reply-size: 1.7rem; }
   .avatar { font-size: var(--caption); }
   .comment--reply { gap: 0.5rem; }
@@ -752,7 +791,8 @@ h1 em { font-weight: 640; }
 
 @media (pointer: coarse) {
   .theme, .step { width: 44px; height: 44px; }
-  .watch, .pause, .trends__chip, .room-panel__toggle, .feed__clear, .comment__more,
+  .captions__toggle { min-width: 44px; margin-block: -0.6rem; }
+  .watch, .pause, .trends__chip, .room-panel__toggle, .captions__toggle, .feed__clear, .comment__more,
   .thread__tools button, .thread__history button, .related button { min-height: 44px; }
 }
 @media (orientation: landscape) {

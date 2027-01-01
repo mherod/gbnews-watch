@@ -11,6 +11,7 @@
  * bundle directly (rolldown cannot parse that import, hence the split).
  */
 import { startCommentServer } from "./src/app-server";
+import { liveCaptions } from "./src/captions";
 import { createReplyReader, streamComments } from "./src/stream";
 import { GBNEWS_LIVE_CONTAINER_UUID, GBNEWS_SECTION_UUID } from "./src/viafoura";
 import { ASSETS } from "./web/frontend-assets.generated";
@@ -25,6 +26,7 @@ const server = startCommentServer({
   containerUuid: GBNEWS_LIVE_CONTAINER_UUID,
   dev: false,
   readReplies: createReplyReader(channel),
+  captions: liveCaptions(),
   source: streamComments({
     ...channel,
     includeContext: true,
