@@ -165,6 +165,49 @@ test("subtitles reach open tabs, and a new tab gets only what was just said", as
   }
 });
 
+test("new tabs, polling clients and the room share recent speech without counting it as comments", async () => {
+  const source = controllableSource();
+  const now = Date.now();
+  const saved = Promise.withResolvers<void>();
+  const server = startCommentServer({
+    source, html: new Response("ok"), port: 0, roomTickMs: 15,
+    roomStore: { name: "stub", load: async () => null, save: async () => saved.resolve() },
+    schedule: async () => [], roomCorpus: async () => ({ stems: [], phrases: [] }),
+    captions: (async function* () {
+      yield { at: new Date(now - 130_000).toISOString(), text: "ITV" };
+      yield { at: new Date(now - 45_000).toISOString(), text: "NHS and HMRC" };
+      for (let i = 10; i > 0; i--) yield { at: new Date(now - i * 3000).toISOString(), text: "more speech" };
+    })(),
+  });
+  try {
+    // Nine tied entities compete for eight slots. The NHS would otherwise
+    // come last, because the server processes the newest comments first.
+    for (const word of ["NHS", "ITV", "BBC", "NATO", "EU", "UK", "USA", "MP", "DWP"]) {
+      for (const authorUuid of ["one", "two"]) {
+        source.emit({ type: "comment", comment: comment({ body: word, authorUuid }) });
+      }
+    }
+    await saved.promise;
+    const socket = new WebSocket(`ws://localhost:${server.port}/ws`);
+    const snapshot = await nextMessage(socket);
+    socket.close();
+    if (snapshot.type !== "snapshot") throw new Error("expected a snapshot");
+    const health = await (await fetch(new URL("/api/health", server.url))).json();
+    expect(health.captions).toEqual(snapshot.captions);
+    expect(snapshot.captions[0]?.text).toBe("NHS and HMRC");
+    expect(snapshot.stats.total).toBe(18);
+    const room = await (await fetch(new URL("/api/room", server.url))).json();
+    expect(Object.keys(room.nodes)).toHaveLength(8);
+    expect(room.nodes.nhs).toBeDefined();
+    expect(room.nodes.itv).toBeUndefined();
+    expect(room.nodes.hmrc).toBeUndefined();
+    expect(JSON.stringify(room)).not.toContain("NHS and HMRC");
+  } finally {
+    source.end();
+    await server.stop();
+  }
+});
+
 test("context and reply history preserve parent IDs without inflating live activity", async () => {
   const source = controllableSource();
   const root = comment();

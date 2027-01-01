@@ -220,7 +220,7 @@ const TOPIC_ALIASES = new Map<string, string>();
 // Detection and filtering must agree about "far right" and "far-right".
 // A sentence break in "too far. Right then" separates two unrelated words.
 const wordGap = String.raw`(?:\s+|[-‐‑])`;
-const validGap = new RegExp("^" + wordGap + "$");
+export const TOPIC_GAP = new RegExp("^" + wordGap + "$");
 
 function indexEntity(e: Entity): void {
   const forms = new Set<string>([e.canonical.toLowerCase()]);
@@ -324,7 +324,7 @@ export function matchEntityAt(tokens: readonly string[], i: number, matches?: re
     const d = DOUBLE.get(`${lower0} ${lower1}`);
     if (d && (!d.requireCaps || cap0)) {
       const first = matches?.[i], second = matches?.[i + 1];
-      if (!first || !second || validGap.test(first.input.slice(first.index + t0.length, second.index))) {
+      if (!first || !second || TOPIC_GAP.test(first.input.slice(first.index + t0.length, second.index))) {
         return { canonical: d.canonical, length: 2 };
       }
     }

@@ -4,8 +4,9 @@
  * `computeTrends` on a short interval.
  */
 
-import { BOILERPLATE_STEMS, entityPattern, matchEntityAt } from "./entities";
+import { BOILERPLATE_STEMS, entityPattern, matchEntityAt, TOPIC_GAP } from "./entities";
 import type { ProgrammeHints, ProgrammeReason } from "./programme-hints";
+import { CAPTION_WINDOW_MS, recentCaptions, type CaptionLine } from "./wire";
 
 export const STOPWORDS = new Set(
   ("the a an and or but if then than that this these those they them their there here "
@@ -60,6 +61,9 @@ export interface Trend {
   pattern?: string;
   /** Which part of the active listing helped rank this topic. */
   hint?: ProgrammeReason;
+  /** The matched viewer topic can be shorter than the final label from memory.
+   * Keep its unaided score so a lingering chip can shed the temporary lift. */
+  caption?: { topic: string; at: number; baseScore: number };
   /** Distinct voices (authors) behind this trend; <2 means single-voice filler. */
   authors?: number;
   /** Filler shown only to keep the row populated when little is trending; the UI mutes it. */
@@ -209,6 +213,18 @@ export function isTopicLabel(label: string) {
   return isTopicPhrase(label.split(/\s+/).map(normalize)) || !!entityPattern(label);
 }
 
+// Studio greetings and reactions are common on both sides of the broadcast.
+// They should earn neither a caption boost nor a place in the topic controls.
+const chat = new Set(("all best brilliant day evening enough everyone family feel great guys hello hi hope " +
+  "live lol looking lovely mentioned missed morning news night please send show start thanks today tonight " +
+  "watch watching wish wishes work year yes yesterday yoursay").split(" "));
+
+export function usefulTopic(label: string) {
+  const lower = label.toLowerCase();
+  if (lower === "gb news" || !isTopicLabel(lower)) return false;
+  return !chat.has(lower.split(/\s+/, 1)[0]!) && !/^(rid of|good (morning|evening|night))\b/.test(lower);
+}
+
 /** Capitalised but not SHOUTING — a rough proper-noun signal (names, places). */
 export function isCapitalized(word: string): boolean {
   const first = word[0];
@@ -295,6 +311,75 @@ export interface TrendOptions {
   corpus?: { stems: ReadonlySet<string>; phrases: ReadonlySet<string> };
   /** Temporary title aliases, presenters and distinctive synopsis words. */
   programme?: ProgrammeHints;
+  /** Recent subtitles can corroborate a viewer topic. They never add votes. */
+  captions?: readonly CaptionLine[];
+}
+
+function topicAt(tokens: string[], matches: RegExpExecArray[], i: number, programme?: ProgrammeHints) {
+  const known = matchEntityAt(tokens, i, matches);
+  const scheduled = programme?.match(tokens, matches, i);
+  // A complete known name wins over another host's first name.
+  return scheduled && (!known || scheduled.length > known.length) ? scheduled : known;
+}
+
+/** Index only phrases the audience is already discussing. Keep entity hits
+ * separate so "reform" the verb cannot corroborate the party. */
+function captionEvidence(real: Trend[], lines: readonly CaptionLine[], now: number, programme?: ProgrammeHints) {
+  const named = new Map<string, number>();
+  const spoken = new Map<string, number>();
+  const once = new Map<string, string>();
+  const stemKey = (label: string) => label.split(/\s+/).map(normalize).join(" ");
+  const wanted = new Set(real.map(t => stemKey(t.word)));
+  // A sentence can wrap across several cues. Keep each cue's end offset so
+  // a match gets the time of its final word, even when that word is an alias.
+  const cues: { end: number; at: number; key: string }[] = [];
+  let body = "";
+  for (const line of recentCaptions(lines, now, programme?.start)) {
+    const prev = cues.at(-1);
+    const at = Date.parse(line.at);
+    const text = stripNonProse(line.text).trim();
+    const key = text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+    if (prev && (at <= prev.at || key === prev.key)) continue;
+    if (prev) body += at - prev.at > 6_000 ? " . " : " ";
+    body += text;
+    cues.push({ end: body.length, at, key });
+  }
+  const matches = [...body.matchAll(TOPIC_TOKEN)];
+  const tokens = matches.map(m => m[0]);
+  const trail: string[] = [];
+  let cueIndex = 0;
+  for (let i = 0; i < tokens.length; i++) {
+    const hit = topicAt(tokens, matches, i, programme);
+    if (hit) i += hit.length - 1;
+    const m = matches[i]!;
+    while (m.index >= cues[cueIndex]!.end) cueIndex++;
+    const cue = cues[cueIndex]!;
+    if (hit) {
+      named.set(hit.canonical, cue.at);
+      trail.length = 0;
+      continue;
+    }
+    const prev = matches[i - 1];
+    if (prev && !TOPIC_GAP.test(body.slice(prev.index + prev[0].length, m.index))) trail.length = 0;
+    const stem = normalize(m[0]);
+    trail.push(stem);
+    if (trail.length > 4) trail.shift(); // two endpoints and up to two linking words
+    for (let size = 2; size <= trail.length; size++) {
+      const key = trail.slice(-size).join(" ");
+      if (wanted.has(key)) spoken.set(key, cue.at);
+    }
+    // One ordinary word needs a second distinct line, not a stutter.
+    if (!wanted.has(stem)) continue;
+    if (once.has(stem) && once.get(stem) !== cue.key) spoken.set(stem, cue.at);
+    once.set(stem, cue.key);
+  }
+  return (word: string) => {
+    const entity = !!entityPattern(word) || !!programme?.cues.has(word);
+    const at = entity ? named.get(word) : spoken.get(stemKey(word));
+    if (at === undefined || !usefulTopic(word)) return;
+    const lift = entity || word.includes(" ") ? 0.25 : 0.15;
+    return { at, factor: 1 + lift * (1 - (now - at) / CAPTION_WINDOW_MS) };
+  };
 }
 
 /**
@@ -391,10 +476,7 @@ export function computeTrends(comments: readonly TrendInput[], now: number, opti
     const entIdx = new Set<number>();
     const seenEnt = new Set<string>();
     for (let i = 0; i < tokens.length; ) {
-      const known = matchEntityAt(tokens, i, matches);
-      const scheduled = during ? programme?.match(tokens, matches, i) : null;
-      // A complete known name wins over another host's first name.
-      const hit = scheduled && (!known || scheduled.length > known.length) ? scheduled : known;
+      const hit = topicAt(tokens, matches, i, during ? programme : undefined);
       if (hit) {
         for (let k = i; k < i + hit.length; k++) entIdx.add(k);
         seenEnt.add(hit.canonical);
@@ -789,10 +871,13 @@ export function computeTrends(comments: readonly TrendInput[], now: number, opti
   // shown to keep the row from emptying when little is happening, but flagged
   // `weak` so the UI mutes them instead of passing them off as genuine trends.
   const real = candidates.filter((t) => (t.authors ?? 0) >= 2);
-  if (programme) {
-    for (const t of real) {
-      const reason = programme.reason(t.word);
-      if (!reason) continue;
+  const spoken = real.length && options.captions?.length
+    ? captionEvidence(real, options.captions, now, programme) : undefined;
+  for (const t of real) {
+    const reason = programme?.reason(t.word);
+    const match = spoken?.(t.word);
+    if (!reason && !match) continue;
+    if (programme && (reason || programme.start > now - recentMs)) {
       // At a handover, yesterday's comments can still be in the recent
       // window. Require independent support during this slot before boosting.
       const re = termRegex(t.word, t.pattern);
@@ -802,9 +887,13 @@ export function computeTrends(comments: readonly TrendInput[], now: number, opti
         if (voices.size >= 2) break;
       }
       if (voices.size < 2) continue;
-      t.hint = reason;
-      t.score *= reason === "Programme title" ? 1.25 : reason === "Presenter" ? 1.2 : 1.1;
     }
+    // The guide and the spoken words often describe the same thing. Take
+    // the stronger signal once, retaining both sources for the tooltip.
+    const guide = reason === "Programme title" ? 1.25 : reason === "Presenter" ? 1.2 : reason ? 1.1 : 1;
+    if (reason) t.hint = reason;
+    if (match) t.caption = { topic: t.word, at: match.at, baseScore: t.score * guide };
+    t.score *= Math.max(guide, match?.factor ?? 1);
   }
   real.sort((a, b) => b.score - a.score);
   const filler = [...candidates.filter((t) => (t.authors ?? 0) < 2), ...singles].sort((a, b) => b.score - a.score);
@@ -865,7 +954,12 @@ export function mergeStickyTrends(
   const freshKeys = new Set(fresh.map((t) => stemKey(t.word)));
   const faded = [...sticky.entries()]
     .filter(([key]) => !freshKeys.has(key))
-    .map(([, entry]) => entry.trend)
+    .map(([, { trend }]) => {
+      // A lingering chip no longer has fresh evidence of on-air support.
+      if (!trend.caption) return trend;
+      const { caption, ...rest } = trend;
+      return { ...rest, score: caption.baseScore };
+    })
     .sort((a, b) => b.score - a.score);
   const freshReal = fresh.filter((t) => !t.weak).sort((a, b) => b.score - a.score);
   const freshWeak = fresh.filter((t) => t.weak).sort((a, b) => b.score - a.score);

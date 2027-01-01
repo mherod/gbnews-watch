@@ -839,6 +839,21 @@ function topProgrammes(n: MemoryNode): TopicNode["onAir"] {
 
 const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+/** Two short forms may resolve to a single topic. Preserve its latest caption
+ * match and the strongest score it would have had without captions. */
+function mergeSupport(existing: Trend, t: Trend) {
+  const caption = !existing.caption || (t.caption && t.caption.at > existing.caption.at)
+    ? t.caption : existing.caption;
+  if (caption) {
+    const baseScore = Math.max(existing.caption?.baseScore ?? existing.score, t.caption?.baseScore ?? t.score);
+    existing.caption = { ...caption, baseScore };
+  }
+  existing.recent = Math.max(existing.recent, t.recent);
+  existing.score = Math.max(existing.score, t.score);
+  existing.authors = Math.max(existing.authors ?? 0, t.authors ?? 0);
+  if (t.weak === false || existing.weak === false) existing.weak = undefined;
+}
+
 /**
  * Gives live trends the identity the memory has already worked out, so the
  * trend row and the map tell one story. A fresh tick that only saw "Burnham"
@@ -912,11 +927,8 @@ export function canonicalizeTrends(mem: TopicMemory, trends: readonly Trend[]): 
     const existing = byNode.get(best);
     if (existing) {
       // Two fresh trends resolved to the same topic — one chip, not two.
-      existing.recent = Math.max(existing.recent, t.recent);
-      existing.score = Math.max(existing.score, t.score);
-      existing.authors = Math.max(existing.authors ?? 0, t.authors ?? 0);
+      mergeSupport(existing, t);
       existing.pattern = [existing.pattern, escapeRegex(t.word.toLowerCase())].filter(Boolean).join("|");
-      if (t.weak === false || existing.weak === false) existing.weak = undefined;
       continue;
     }
     const canonical: Trend = { ...t, word, pattern };
@@ -933,13 +945,10 @@ export function canonicalizeTrends(mem: TopicMemory, trends: readonly Trend[]): 
     const key = t.word.toLowerCase();
     const existing = byLabel.get(key);
     if (existing) {
-      existing.recent = Math.max(existing.recent, t.recent);
-      existing.score = Math.max(existing.score, t.score);
-      existing.authors = Math.max(existing.authors ?? 0, t.authors ?? 0);
+      mergeSupport(existing, t);
       if (t.pattern && t.pattern !== existing.pattern) {
         existing.pattern = [existing.pattern, t.pattern].filter(Boolean).join("|");
       }
-      if (t.weak === false || existing.weak === false) existing.weak = undefined;
       continue;
     }
     byLabel.set(key, t);

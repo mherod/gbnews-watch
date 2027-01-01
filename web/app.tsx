@@ -13,7 +13,7 @@ import { createRoot } from "react-dom/client";
 import type { WireProgramme } from "../src/schedule";
 import { broadcastsAt } from "../src/airtime";
 import { programmeHints, type ProgrammeHints } from "../src/programme-hints";
-import type { CaptionLine, ServerMessage, Stats, WireComment } from "../src/wire";
+import { CAPTION_LIMIT, type CaptionLine, type ServerMessage, type Stats, type WireComment } from "../src/wire";
 import { computeTrends, mergeStickyTrends, termRegex, type StickyEntry, type Trend } from "../src/trending";
 import { roomMood, type Mood } from "../src/sentiment";
 import { isEmoji, topEmoji, type EmojiCount } from "../src/emoji";
@@ -47,7 +47,6 @@ const ROOM_POLL_MS = 8_000;
 const SCHEDULE_POLL_MS = 5 * 60_000;
 
 const FEED_LIMIT = 150;
-const CAPTION_LIMIT = 8;
 /** Rolling window the activity sparkline covers. */
 const SPARK_WINDOW_MS = 90_000;
 const SPARK_BUCKETS = 30;
@@ -97,6 +96,7 @@ function useCommentFeed(): FeedState {
         const data = await res.json();
         if (closed || socket?.readyState === WebSocket.OPEN) return;
         if (data.comments) setComments(dedupe(data.comments).slice(0, FEED_LIMIT));
+        if (data.captions) setCaptions(data.captions);
         setStats({
           total: data.total ?? 0,
           perMinute: data.perMinute ?? 0,
@@ -268,13 +268,14 @@ function useSchedule(): WireProgramme[] {
 
 function useTrends(
   comments: WireComment[],
+  captions: CaptionLine[],
   corpus: CorpusRef,
   memory: MutableRefObject<TopicMemory | null>,
   programme: ProgrammeHints,
 ) {
   const [trends, setTrends] = useState<Trend[]>([]);
-  const latest = useRef(comments);
-  latest.current = comments;
+  const latest = useRef({ comments, captions });
+  latest.current = { comments, captions };
   const sticky = useRef<Map<string, StickyEntry>>(new Map());
   const lastSlot = useRef<number | undefined>(undefined);
   const populated = comments.length > 0;
@@ -288,7 +289,9 @@ function useTrends(
     }
     const compute = () => {
       const now = Date.now();
-      let fresh = computeTrends(latest.current, now, { limit: 14, minTrends: 0, corpus: corpus.current, programme });
+      let fresh = computeTrends(latest.current.comments, now, {
+        limit: 14, minTrends: 0, corpus: corpus.current, programme, captions: latest.current.captions,
+      });
       // The memory has already consolidated identities ("Burnham" is "Andy
       // Burnham") — adopt them so the row and the map tell one story.
       if (memory.current) fresh = canonicalizeTrends(memory.current, fresh);
@@ -399,20 +402,28 @@ function Trends({ trends, filter, onToggle, emoji, programmeTitle }: {
         {edges.left && <button className="step step--back" aria-label="Previous topics" title="Previous topics" onClick={() => step(-1)}><Icon name="arrow" /></button>}
         <div className="trends__chips" ref={row}>
           <div className="trends__track">
-            {trends.map(t => (
-              <button
-                key={t.word}
-                className={t.hint ? "trends__chip trends__chip--host" : "trends__chip"}
-                aria-pressed={filter?.toLowerCase() === t.word.toLowerCase()}
-                aria-label={`${t.word}, ${t.recent} ${t.recent === 1 ? "mention" : "mentions"}${t.hint ? ", " + t.hint : ""}`}
-                title={t.hint ? `${t.hint} · ${programmeTitle}` : t.weak ? "One voice so far" : `Filter comments by ${t.word}`}
-                onClick={() => onToggle(t.word)}
-              >
-                {t.hint && <Icon name={t.hint === "Presenter" ? "mic" : "tv"} size={15} />}
-                {t.word}
-                <span>{moves.get(t.word) ?? t.recent}</span>
-              </button>
-            ))}
+            {trends.map(t => {
+              const source = [
+                t.caption && (t.caption.topic.toLowerCase() === t.word.toLowerCase()
+                  ? `In live captions at ${ukTime.format(t.caption.at)}`
+                  : `Live captions matched “${t.caption.topic}” at ${ukTime.format(t.caption.at)}`),
+                t.hint && [t.hint, programmeTitle].filter(Boolean).join(" · "),
+              ].filter(Boolean).join(" · ");
+              return (
+                <button
+                  key={t.word}
+                  className={source ? "trends__chip trends__chip--host" : "trends__chip"}
+                  aria-pressed={filter?.toLowerCase() === t.word.toLowerCase()}
+                  aria-label={`${t.word}, ${t.recent} ${t.recent === 1 ? "mention" : "mentions"}${source ? ", " + source : ""}`}
+                  title={source || (t.weak ? "One voice so far" : `Filter comments by ${t.word}`)}
+                  onClick={() => onToggle(t.word)}
+                >
+                  {source && <Icon name={t.caption ? "captions" : t.hint === "Presenter" ? "mic" : "tv"} size={15} />}
+                  {t.word}
+                  <span>{moves.get(t.word) ?? t.recent}</span>
+                </button>
+              );
+            })}
             {emoji.map(e => (
               <button key={e.emoji} className="trends__chip emoji-chip" aria-pressed={filter === e.emoji}
                 onClick={() => onToggle(e.emoji)} title={`Filter comments by ${e.emoji}`}>
@@ -562,7 +573,7 @@ function App() {
     }
   }
 
-  const trends = useTrends(live, corpus, memoryRef, programme);
+  const trends = useTrends(live, captions, corpus, memoryRef, programme);
   const [graph, setGraph] = useState<TopicGraph>({ nodes: [], links: [] });
   const { reader, conversation, hold, arrivals, pause, read, resume, goToFeed } = useReadingFeed(live, trends, graph);
   const comments = hold?.comments ?? live;

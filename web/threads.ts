@@ -1,7 +1,7 @@
 import { collapseEchoes, type Echoed } from "../src/echoes";
 import { entityPattern, matchEntityAt } from "../src/entities";
 import type { TopicGraph } from "../src/graph";
-import { isTopicLabel, stripNonProse, termRegex, TOPIC_TOKEN, type Trend } from "../src/trending";
+import { stripNonProse, termRegex, TOPIC_TOKEN, usefulTopic, type Trend } from "../src/trending";
 import type { WireComment, WireRecord } from "../src/wire";
 
 export type Post = Echoed<WireRecord & { timeMs: number; chatty?: number }>;
@@ -82,16 +82,7 @@ export function threadMatches(thread: Thread, filter: string | null, re: RegExp 
     || thread.replies.some(c => matchesFilter(c, filter, re));
 }
 
-// A greeting or a reaction can trend without being a useful destination.
-const chat = new Set(("all best brilliant day evening enough everyone family feel great guys hello hi hope " +
-  "live lol looking lovely mentioned missed morning news night please send show start thanks today tonight " +
-  "watch watching wish wishes work year yes yesterday yoursay").split(" "));
-
-export function usefulTopic(label: string) {
-  const lower = label.toLowerCase();
-  if (lower === "gb news" || !isTopicLabel(lower)) return false;
-  return !chat.has(lower.split(/\s+/, 1)[0]!) && !/^(rid of|good (morning|evening|night))\b/.test(lower);
-}
+export { usefulTopic };
 
 /** Known entities need not be trending to explain a particular conversation.
  * For other phrases require independent voices in the trends or topic map. */

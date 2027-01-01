@@ -12,6 +12,19 @@ export interface CaptionLine {
   text: string;
 }
 
+/** Send enough speech for a newly connected tab to rank the same topics as
+ * the server. The subtitle panel still displays only the last three lines. */
+export const CAPTION_WINDOW_MS = 120_000;
+export const CAPTION_LIMIT = 64;
+
+export function recentCaptions(lines: readonly CaptionLine[], now: number, start = -Infinity) {
+  return lines.slice(-CAPTION_LIMIT).filter(line => {
+    if (!line || typeof line.text !== "string" || !line.text.trim()) return false;
+    const at = Date.parse(line.at);
+    return at >= start && at <= now && now - at < CAPTION_WINDOW_MS;
+  });
+}
+
 export interface Stats {
   /** Comments seen since the server started. */
   total: number;

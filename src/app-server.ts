@@ -14,15 +14,12 @@ import type { createReplyReader, StreamEvent, StreamedComment } from "./stream";
 import { computeTrends } from "./trending";
 import { programmeHints } from "./programme-hints";
 import { registerPresenterEntities } from "./entities";
-import type { CaptionLine, ServerMessage, Stats, WireComment } from "./wire";
+import { recentCaptions, type CaptionLine, type ServerMessage, type Stats, type WireComment } from "./wire";
 
 const TOPIC = "comments";
 
 /** About ten minutes of speech for /api/captions. */
 const CAPTION_BUFFER = 200;
-/** A new tab is handed the end of the conversation, and nothing that has gone cold. */
-const CAPTION_SNAPSHOT = 8;
-const CAPTION_FRESH_MS = 2 * 60_000;
 
 /**
  * News-cycle vocabulary from the site's own RSS feed, used by the client to
@@ -350,7 +347,7 @@ export function startCommentServer(options: CommentServerOptions): CommentServer
       const corpus = corpusFromJson(corpusJson);
       const now = Date.now();
       const programme = programmeHints(onAirAt(grid, new Date(now)), grid);
-      const trends = computeTrends(recent, now, { limit: 8, minTrends: 0, corpus, programme });
+      const trends = computeTrends(recent, now, { limit: 8, minTrends: 0, corpus, programme, captions: spoken });
       reinforceMemory(roomMemory, recent.map((c) => ({ ...c, id: c.uuid })), trends, now, {
         knownPhrases: corpus.phrases,
         onAir: programme?.title,
@@ -379,7 +376,10 @@ export function startCommentServer(options: CommentServerOptions): CommentServer
     routes: {
       "/": indexRoute,
       "/api/health": () =>
-        Response.json({ ok: true, container: containerUuid, buffered: recent.length, comments: recent, ...stats() }),
+        Response.json({
+          ok: true, container: containerUuid, buffered: recent.length, comments: recent,
+          captions: recentCaptions(spoken, Date.now()), ...stats(),
+        }),
       "/api/captions": () =>
         Response.json({ captions: spoken }, { headers: { "Cache-Control": "no-store" } }),
       "/api/threads/:id": {
@@ -440,9 +440,8 @@ export function startCommentServer(options: CommentServerOptions): CommentServer
       idleTimeout: IDLE_TIMEOUT_SECONDS,
       open(ws) {
         ws.subscribe(TOPIC);
-        const fresh = spoken.filter(line => Date.now() - Date.parse(line.at) < CAPTION_FRESH_MS);
         const snapshot: ServerMessage = {
-          type: "snapshot", comments: recent, captions: fresh.slice(-CAPTION_SNAPSHOT), stats: stats(),
+          type: "snapshot", comments: recent, captions: recentCaptions(spoken, Date.now()), stats: stats(),
         };
         ws.send(JSON.stringify(snapshot));
       },

@@ -30,7 +30,7 @@ someone hits send.
 | `/` | the live feed UI |
 | `/ws` | websocket — a snapshot on connect, then one message per comment or subtitle line |
 | `/api/captions` | the last ten minutes or so of subtitles, each with its broadcast time |
-| `/api/health` | buffered count, comments/min, upstream state, connected tabs |
+| `/api/health` | buffered comments, recent subtitles, comments/min, upstream state, connected tabs |
 | `/api/schedule` | the broadcast grid, plus the programme on air right now |
 | `/api/threads/:id?from=<cursor>` | a page of visible replies to a comment, plus an optional cursor for the next page |
 | `/api/room` | the shared topic memory — every visitor renders this same graph |
@@ -45,7 +45,9 @@ someone hits send.
   included. The bar appears once there is something to show.
 - **Trending** shows topics mentioned by at least two accounts. A TV icon
   means the programme title or description helped rank the topic. A microphone
-  marks a presenter match. Select a topic or emoji to filter the conversation.
+  marks a presenter match. A subtitles icon means the topic also came up on
+  air. Hover over it for the broadcast time in the UK. The number still
+  counts viewer comments. Select a topic or emoji to filter the conversation.
   The URL keeps the selection so you can share a filtered view.
 - **Conversation** orders threads by the newest live reply. Each thread shows
   the original and a recent reply, or the replies that match the filter.
@@ -283,6 +285,14 @@ The browser and the server use the same topic detector.
   distinctive description words by 10%. Only the strongest applicable
   signal counts. Two accounts must mention the topic during the slot.
   The guide supplies no extra mentions and requires no external model.
+- **Live captions** help rank topics that at least two viewers have already
+  mentioned. A recognised name or complete phrase gets up to a 25% lift.
+  A single ordinary word needs two distinct subtitle lines and gets up to
+  15%. The detector follows phrases across adjacent lines and recognises
+  the same aliases as the comments. The lift fades over two minutes and
+  ends at programme change. If the guide and captions both match, only
+  the stronger lift applies. The shared map still learns from comments
+  alone. When subtitles stop, ranking continues with the other signals.
 - **`entities.ts`** merges aliases into one canonical topic and carries the
   disambiguation this particular corpus demands: `UN` only counts when
   capitalised, because the audience writes "wrong'un" considerably more often
