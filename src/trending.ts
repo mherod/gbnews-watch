@@ -13,6 +13,7 @@ export const STOPWORDS = new Set(
     + "is are was were be been being am do does did doing have has had having "
     + "will would can could should shall may might must of to in on at by for with "
     + "from into over under out up down off about as so not no yes just like get got "
+    + "since through throughout during until across against between within without among towards "
     + "one two all any some more most much many very too also even still now then when only "
     // Quantifiers, determiners and indefinite pronouns: breadth without a topic.
     // Stems only ("others" normalizes to "other"), since isContentWord tests the
@@ -177,6 +178,17 @@ export function normalize(word: string): string {
 // The detector tests stems, while some callers also test original words.
 // Keep "always" and "alway" (and "cheers" and "cheer") out of both paths.
 for (const word of [...STOPWORDS]) STOPWORDS.add(normalize(word));
+
+// These words can be essential to a name (Big Ben, New York, High Court).
+// Don't count isolated uses towards that name or let them crowd it out.
+const phraseOnly = new Set((
+  "big small little huge high low new old real same first last latest main " +
+  "bring brought stay started went absolute interesting"
+).split(" ").map(normalize));
+
+export function canStandAlone(stem: string) {
+  return !STOPWORDS.has(stem) && !phraseOnly.has(stem);
+}
 
 /** Capitalised but not SHOUTING — a rough proper-noun signal (names, places). */
 export function isCapitalized(word: string): boolean {
@@ -345,7 +357,7 @@ export function computeTrends(comments: readonly TrendInput[], now: number, opti
 
   const isBoilerplate = (stem: string): boolean => {
     if (BOILERPLATE_STEMS.has(stem)) return true;
-    if (corpus?.stems.has(stem)) return false;
+    if (phraseOnly.has(stem) || corpus?.stems.has(stem)) return false;
     if (recentCommentCount >= 15 && (docCounts.get(stem) ?? 0) / recentCommentCount > 0.35) {
       return true;
     }
@@ -387,7 +399,7 @@ export function computeTrends(comments: readonly TrendInput[], now: number, opti
     for (let mi = 0; mi < matches.length; mi++) {
       if (entIdx.has(mi)) continue; // already claimed by an entity
       const stem = normalize(tokens[mi]!);
-      if (!isContentWord(stem) || isBoilerplate(stem)) continue;
+      if (!isContentWord(stem) || !canStandAlone(stem) || isBoilerplate(stem)) continue;
       const cap = isCapitalized(tokens[mi]!) && !isSentenceInitial(cleanBody, matches[mi]!.index!);
       const prev = seenUni.get(stem);
       if (!prev) seenUni.set(stem, { display: tokens[mi]!.replace(/['’]s$/i, ""), cap });

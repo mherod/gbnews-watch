@@ -101,3 +101,14 @@ test("thread tags prioritise multiple voices, then the original subject, over a 
   const index = topicIndex([], empty, threads);
   expect(threadTopics(threads[0]!, index).map(t => t.label)).toEqual(["BBC", "The Sun", "Buckingham Palace"]);
 });
+
+test("historical labels and new related topics use the same single-word rules", () => {
+  const graph: TopicGraph = {
+    nodes: ["since", "BY", "big", "Big Ben", "bring"].map(label => ({
+      id: label.toLowerCase(), label, voices: 4, mentions: 5, weak: false, sentiment: null,
+    })),
+    links: [],
+  };
+  const threads = groupThreads([post("a", 10, "Big Ben since midnight")], now);
+  expect(topicIndex([], graph, threads).map(t => t.label)).toEqual(["Big Ben"]);
+});

@@ -154,6 +154,15 @@ test("reaction words, stemmed stopwords and contractions stay out of trends", ()
   expect(normalize("news")).not.toBe(normalize("new"));
 });
 
+test("isolated modifiers do not take a slot or inflate a name that includes one", () => {
+  const filler = ["since", "through", "big", "bring", "stay", "started"].flatMap(word => fromMany(word, 2));
+  expect(computeTrends(filler, NOW)).toEqual([]);
+  const lines = [...filler, ...fromMany("big", 6), ...fromMany("Big Ben", 2)];
+  const topics = computeTrends(lines, NOW);
+  expect(topics).toHaveLength(1);
+  expect(topics[0]).toMatchObject({ word: "Big Ben", recent: 2, authors: 2 });
+});
+
 test("a possessive and an unquoted name share a clean, filterable label", () => {
   const lines = [c("Dougie’s", { author: "a" }), c("‘Dougie’", { author: "b" }), c("Dougie", { author: "c" })];
   const [topic] = computeTrends(lines, NOW);

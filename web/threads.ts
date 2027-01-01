@@ -1,7 +1,7 @@
 import { collapseEchoes, type Echoed } from "../src/echoes";
 import { entityPattern, matchEntityAt } from "../src/entities";
 import type { TopicGraph } from "../src/graph";
-import { normalize, STOPWORDS, stripNonProse, termRegex, TOPIC_TOKEN, type Trend } from "../src/trending";
+import { canStandAlone, normalize, stripNonProse, termRegex, TOPIC_TOKEN, type Trend } from "../src/trending";
 import type { WireComment, WireRecord } from "../src/wire";
 
 export type Post = Echoed<WireRecord & { timeMs: number; chatty?: number }>;
@@ -90,7 +90,7 @@ const chat = new Set(("all best brilliant day evening enough everyone family fee
 export function usefulTopic(label: string) {
   const words = label.toLowerCase().split(/\s+/);
   if (label.toLowerCase() === "gb news") return false;
-  if (words.length === 1 && STOPWORDS.has(normalize(label))) return false;
+  if (words.length === 1 && !canStandAlone(normalize(label))) return false;
   return !chat.has(words[0]!) && !/^(rid of|good (morning|evening|night))\b/i.test(label);
 }
 
