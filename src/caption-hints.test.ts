@@ -47,6 +47,40 @@ test("spoken aliases use the same identity and case checks as the comments", () 
   const host = ranked.find(t => t.word === "Cristo Foufas")!;
   expect(host.recent).toBe(2);
   expect(comments.filter(c => termRegex(host.word, host.pattern).test(c.body))).toHaveLength(2);
+  expect(ranked.find(t => t.word === "Conservative")?.caption?.excerpt).toEqual({
+    before: "Cristo Foufas on ", match: "Tory", after: " plans to reform the service",
+  });
+});
+
+test("the excerpt follows the latest matching words, even across multiple subtitle lines", () => {
+  const [topic] = rank(posts("EU", "EU"),
+    cue("EU leaders met yesterday.", 13), cue("Next, the European", 7),
+    cue("Union has agreed", 4), cue("a deal. Now the weather."));
+  expect(topic?.caption).toMatchObject({
+    at: now - 4000, excerpt: { before: "Next, the ", match: "European Union", after: " has agreed a deal." },
+  });
+  const [phrase] = rank(posts("cost of living", "cost of living"),
+    cue("How has the cost", 6), cue("of", 3), cue("living changed?"));
+  expect(phrase?.caption?.excerpt).toEqual({ before: "How has the ", match: "cost of living", after: " changed?" });
+});
+
+test("excerpts stop at a break, a speaker change or a stripped link", () => {
+  const [topic] = rank(posts("NHS", "NHS"),
+    cue("from the previous segment", 55), cue("More NHS staff", 12), cue("after the break"));
+  expect(topic?.caption?.excerpt).toEqual({ before: "More ", match: "NHS", after: " staff" });
+  const [alias] = rank(posts("Cristo", "Christo"),
+    cue("Another speaker >> It's Christo’s turn https://example.com/ end of show"));
+  expect(alias?.caption?.excerpt).toEqual({ before: "It's ", match: "Christo’s", after: " turn" });
+});
+
+test("long excerpts trim whole words either side of the actual spoken form", () => {
+  const [topic] = rank(posts("railways", "railways"), cue("the railways", 5),
+    cue("earlier ".repeat(20) + "railway " + "passengers ".repeat(20)));
+  const excerpt = topic!.caption!.excerpt;
+  expect(excerpt.match).toBe("railway");
+  expect(excerpt.before).toMatch(/^… (earlier )+$/);
+  expect(excerpt.after).toMatch(/^( passengers)+ …$/);
+  expect(excerpt.before.length + excerpt.after.length).toBeLessThan(155);
 });
 
 test("a complete phrase can span adjacent cues, but cannot jump punctuation, a link or a break", () => {

@@ -349,12 +349,83 @@ h1 em { font-weight: 640; }
   font-size: var(--small);
   white-space: nowrap;
 }
-.trends__chip span {
+.trends__chip > span:last-child {
   color: var(--muted);
   min-width: 1.6ch;
   text-align: center;
   font-size: var(--caption);
   font-variant-numeric: tabular-nums;
+}
+.trends__caption {
+  display: inline-flex;
+  padding: 0.35rem;
+  margin: -0.35rem;
+  cursor: help;
+}
+.caption-tip {
+  position: fixed;
+  z-index: 10;
+  width: min(21rem, 100vw - 1.5rem);
+  padding: 0.9rem 1rem;
+  border-radius: 0.85rem;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--copy);
+  box-shadow: 0 0.5rem 1.6rem #0002, 0 2px 4px #0001;
+}
+/* Keep the preview hoverable while crossing the gap above the icon. */
+.caption-tip::before {
+  content: "";
+  position: absolute;
+  inset: 100% 0 auto;
+  height: 9px;
+}
+.caption-tip[data-side="below"]::before { inset: auto 0 100%; }
+.caption-tip::after {
+  content: "";
+  position: absolute;
+  left: var(--pointer);
+  bottom: -6px;
+  width: 10px;
+  height: 10px;
+  background: var(--panel);
+  border: solid var(--line);
+  border-width: 0 1px 1px 0;
+  transform: translateX(-50%) rotate(45deg);
+}
+.caption-tip[data-side="below"]::after {
+  top: -6px;
+  bottom: auto;
+  transform: translateX(-50%) rotate(225deg);
+}
+.caption-tip__source {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--accent);
+  font-size: var(--caption);
+  font-weight: 650;
+}
+.caption-tip time {
+  margin-left: auto;
+  color: var(--muted);
+  font: 500 var(--label)/1 var(--mono);
+}
+.caption-tip p {
+  margin-top: 0.55rem;
+  font: 460 1.125rem/1.35 var(--serif);
+  overflow-wrap: anywhere;
+}
+.caption-tip mark {
+  color: var(--accent);
+  background: none;
+  font-weight: 680;
+}
+.caption-tip small {
+  display: block;
+  margin-top: 0.45rem;
+  font-size: var(--caption);
+  color: var(--muted);
 }
 .trends__chip:focus-visible { outline-offset: -2px; }
 .trends__chip:hover { border-color: var(--muted); }

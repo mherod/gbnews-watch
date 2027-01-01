@@ -116,4 +116,4 @@ export function OnAir({ programme, next, now }: { programme?: WireProgramme; nex
   );
 }
 
-export { slot as ukTime };
+export { slot as ukTime, clock as ukClock };

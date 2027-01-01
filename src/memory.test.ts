@@ -252,13 +252,14 @@ test("two fresh trends resolving to one person collapse into one chip", () => {
 test("a longer remembered label keeps the actual caption match and the strongest unaided score", () => {
   const mem = emptyMemory(NOW);
   reinforceMemory(mem, [c("1", "railway workers")], [t("railway workers")], NOW);
-  const withCaptions = t("railway", { score: 11.5, caption: { topic: "railway", at: NOW, baseScore: 10 } });
+  const excerpt = { before: "our ", match: "railways", after: " today" };
+  const withCaptions = t("railway", { score: 11.5, caption: { topic: "railway", at: NOW, baseScore: 10, excerpt } });
   const other = t("workers", { score: 11 });
   for (const pair of [[withCaptions, other], [other, withCaptions]]) {
     const ranked = canonicalizeTrends(mem, pair);
     expect(ranked).toHaveLength(1);
     expect(ranked[0]).toMatchObject({
-      word: "railway workers", score: 11.5, caption: { topic: "railway", at: NOW, baseScore: 11 },
+      word: "railway workers", score: 11.5, caption: { topic: "railway", at: NOW, baseScore: 11, excerpt },
     });
   }
 });

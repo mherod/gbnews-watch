@@ -63,7 +63,12 @@ export interface Trend {
   hint?: ProgrammeReason;
   /** The matched viewer topic can be shorter than the final label from memory.
    * Keep its unaided score so a lingering chip can shed the temporary lift. */
-  caption?: { topic: string; at: number; baseScore: number };
+  caption?: {
+    topic: string;
+    at: number;
+    baseScore: number;
+    excerpt: { before: string; match: string; after: string };
+  };
   /** Distinct voices (authors) behind this trend; <2 means single-voice filler. */
   authors?: number;
   /** Filler shown only to keep the row populated when little is trending; the UI mutes it. */
@@ -160,10 +165,10 @@ const URL_OR_NON_PROSE: RegExp[] = [
  * (e.g. youtube, com, watch, opaque video IDs) from decomposing into tokens and
  * dominating the topic map, while also breaking any accidental bigram/phrase bridging.
  */
-export function stripNonProse(body: string): string {
+export function stripNonProse(body: string, boundary = " . "): string {
   let text = body;
   for (const re of URL_OR_NON_PROSE) {
-    text = text.replace(re, " . ");
+    text = text.replace(re, boundary);
   }
   return text;
 }
@@ -322,11 +327,30 @@ function topicAt(tokens: string[], matches: RegExpExecArray[], i: number, progra
   return scheduled && (!known || scheduled.length > known.length) ? scheduled : known;
 }
 
+interface CaptionHit {
+  at: number;
+  start: number;
+  end: number;
+}
+
+/** Keep the actual spoken form, including any alias, inflection or hyphen.
+ * Trim context at sentence and speaker breaks, then at whole words. */
+function captionExcerpt(body: string, { start, end }: CaptionHit) {
+  const boundary = /(?<=[.!?])\s+|…|>>/u;
+  const before = body.slice(0, start).split(boundary).at(-1)!.trimStart();
+  const after = body.slice(end).split(boundary, 1)[0]!.trimEnd();
+  return {
+    before: before.length > 68 ? "…" + before.slice(-68).replace(/^\S*/, "") : before,
+    match: body.slice(start, end),
+    after: after.length > 76 ? after.slice(0, 76).replace(/\S*$/, "") + "…" : after,
+  };
+}
+
 /** Index only phrases the audience is already discussing. Keep entity hits
  * separate so "reform" the verb cannot corroborate the party. */
 function captionEvidence(real: Trend[], lines: readonly CaptionLine[], now: number, programme?: ProgrammeHints) {
-  const named = new Map<string, number>();
-  const spoken = new Map<string, number>();
+  const named = new Map<string, CaptionHit>();
+  const spoken = new Map<string, CaptionHit>();
   const once = new Map<string, string>();
   const stemKey = (label: string) => label.split(/\s+/).map(normalize).join(" ");
   const wanted = new Set(real.map(t => stemKey(t.word)));
@@ -337,10 +361,10 @@ function captionEvidence(real: Trend[], lines: readonly CaptionLine[], now: numb
   for (const line of recentCaptions(lines, now, programme?.start)) {
     const prev = cues.at(-1);
     const at = Date.parse(line.at);
-    const text = stripNonProse(line.text).trim();
+    const text = stripNonProse(line.text, " … ").trim();
     const key = text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
     if (prev && (at <= prev.at || key === prev.key)) continue;
-    if (prev) body += at - prev.at > 6_000 ? " . " : " ";
+    if (prev) body += at - prev.at > 6_000 ? " … " : " ";
     body += text;
     cues.push({ end: body.length, at, key });
   }
@@ -354,8 +378,11 @@ function captionEvidence(real: Trend[], lines: readonly CaptionLine[], now: numb
     const m = matches[i]!;
     while (m.index >= cues[cueIndex]!.end) cueIndex++;
     const cue = cues[cueIndex]!;
+    const span = (length: number): CaptionHit => ({
+      at: cue.at, start: matches[i - length + 1]!.index, end: m.index + m[0].length,
+    });
     if (hit) {
-      named.set(hit.canonical, cue.at);
+      named.set(hit.canonical, span(hit.length));
       trail.length = 0;
       continue;
     }
@@ -366,19 +393,22 @@ function captionEvidence(real: Trend[], lines: readonly CaptionLine[], now: numb
     if (trail.length > 4) trail.shift(); // two endpoints and up to two linking words
     for (let size = 2; size <= trail.length; size++) {
       const key = trail.slice(-size).join(" ");
-      if (wanted.has(key)) spoken.set(key, cue.at);
+      if (wanted.has(key)) spoken.set(key, span(size));
     }
     // One ordinary word needs a second distinct line, not a stutter.
     if (!wanted.has(stem)) continue;
-    if (once.has(stem) && once.get(stem) !== cue.key) spoken.set(stem, cue.at);
+    if (once.has(stem) && once.get(stem) !== cue.key) spoken.set(stem, span(1));
     once.set(stem, cue.key);
   }
   return (word: string) => {
     const entity = !!entityPattern(word) || !!programme?.cues.has(word);
-    const at = entity ? named.get(word) : spoken.get(stemKey(word));
-    if (at === undefined || !usefulTopic(word)) return;
+    const hit = entity ? named.get(word) : spoken.get(stemKey(word));
+    if (!hit || !usefulTopic(word)) return;
     const lift = entity || word.includes(" ") ? 0.25 : 0.15;
-    return { at, factor: 1 + lift * (1 - (now - at) / CAPTION_WINDOW_MS) };
+    return {
+      at: hit.at, excerpt: captionExcerpt(body, hit),
+      factor: 1 + lift * (1 - (now - hit.at) / CAPTION_WINDOW_MS),
+    };
   };
 }
 
@@ -892,7 +922,7 @@ export function computeTrends(comments: readonly TrendInput[], now: number, opti
     // the stronger signal once, retaining both sources for the tooltip.
     const guide = reason === "Programme title" ? 1.25 : reason === "Presenter" ? 1.2 : reason ? 1.1 : 1;
     if (reason) t.hint = reason;
-    if (match) t.caption = { topic: t.word, at: match.at, baseScore: t.score * guide };
+    if (match) t.caption = { topic: t.word, at: match.at, excerpt: match.excerpt, baseScore: t.score * guide };
     t.score *= Math.max(guide, match?.factor ?? 1);
   }
   real.sort((a, b) => b.score - a.score);

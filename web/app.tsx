@@ -27,6 +27,7 @@ import {
 } from "../src/memory";
 import { canonicalTopic, entityPattern, registerPresenterEntities } from "../src/entities";
 import { Captions } from "./captions";
+import { TrendChip } from "./trend-chip";
 import type { HlTerm } from "./comment";
 import { ConversationThread } from "./thread";
 import { groupThreads, matchesFilter, relatedTopics, threadMatches, topicIndex, usefulTopic } from "./threads";
@@ -357,6 +358,7 @@ function Trends({ trends, filter, onToggle, emoji, programmeTitle }: {
   const [edges, setEdges] = useState({ left: false, right: false });
   const lastRank = useRef(new Map<string, number>());
   const [moves, setMoves] = useState(new Map<string, string>());
+  const [preview, setPreview] = useState<string | null>(null);
   const order = trends.map(t => t.word).join("|");
 
   // A rank change gets a small arrow in the count's space. Never push its
@@ -402,28 +404,11 @@ function Trends({ trends, filter, onToggle, emoji, programmeTitle }: {
         {edges.left && <button className="step step--back" aria-label="Previous topics" title="Previous topics" onClick={() => step(-1)}><Icon name="arrow" /></button>}
         <div className="trends__chips" ref={row}>
           <div className="trends__track">
-            {trends.map(t => {
-              const source = [
-                t.caption && (t.caption.topic.toLowerCase() === t.word.toLowerCase()
-                  ? `In live captions at ${ukTime.format(t.caption.at)}`
-                  : `Live captions matched “${t.caption.topic}” at ${ukTime.format(t.caption.at)}`),
-                t.hint && [t.hint, programmeTitle].filter(Boolean).join(" · "),
-              ].filter(Boolean).join(" · ");
-              return (
-                <button
-                  key={t.word}
-                  className={source ? "trends__chip trends__chip--host" : "trends__chip"}
-                  aria-pressed={filter?.toLowerCase() === t.word.toLowerCase()}
-                  aria-label={`${t.word}, ${t.recent} ${t.recent === 1 ? "mention" : "mentions"}${source ? ", " + source : ""}`}
-                  title={source || (t.weak ? "One voice so far" : `Filter comments by ${t.word}`)}
-                  onClick={() => onToggle(t.word)}
-                >
-                  {source && <Icon name={t.caption ? "captions" : t.hint === "Presenter" ? "mic" : "tv"} size={15} />}
-                  {t.word}
-                  <span>{moves.get(t.word) ?? t.recent}</span>
-                </button>
-              );
-            })}
+            {trends.map(t => (
+              <TrendChip key={t.word} trend={t} move={moves.get(t.word)} programmeTitle={programmeTitle}
+                open={preview === t.word} setPreview={setPreview}
+                active={filter?.toLowerCase() === t.word.toLowerCase()} onToggle={onToggle} />
+            ))}
             {emoji.map(e => (
               <button key={e.emoji} className="trends__chip emoji-chip" aria-pressed={filter === e.emoji}
                 onClick={() => onToggle(e.emoji)} title={`Filter comments by ${e.emoji}`}>
