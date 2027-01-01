@@ -1,6 +1,6 @@
 import { canonicalTopic, entityPattern, matchEntityAt } from "./entities";
 import type { Programme, WireProgramme } from "./schedule";
-import { isContentWord, normalize, stripNonProse, termRegex } from "./trending";
+import { canStandAlone, isContentWord, normalize, stripNonProse, termRegex } from "./trending";
 
 type Slot = Programme | WireProgramme;
 export type ProgrammeReason = "Programme title" | "Presenter" | "Programme description";
@@ -71,7 +71,7 @@ export function programmeHints(slot: Slot | undefined, grid: readonly Slot[]) {
     let source = pattern;
     const initials = parts.map(p => p[0]).join("");
     if (parts.length >= 3 && /^[A-Z]+$/.test(initials) && !matchEntityAt([initials], 0) && !aliases.has(keyFor(initials))
-        && isContentWord(initials.toLowerCase())) {
+        && isContentWord(initials.toLowerCase()) && canStandAlone(normalize(initials))) {
       aliases.set(initials.toLowerCase(), title);
       source += "|" + initials;
     }

@@ -17,7 +17,7 @@
  */
 
 import { scoreText } from "./sentiment";
-import { normalize, STOPWORDS, termRegex, TOPIC_TOKEN, type Trend } from "./trending";
+import { isTopicLabel, normalize, STOPWORDS, termRegex, TOPIC_TOKEN, type Trend } from "./trending";
 import { canonicalTopic, entityPattern, matchEntityAt } from "./entities";
 import type { ProgrammeHints } from "./programme-hints";
 import type { TopicGraph, TopicNode, TopicLink } from "./graph";
@@ -471,6 +471,9 @@ const PURE_DIGITS = /^\p{N}{1,4}$/u;
  *  Digit stems survive the length gate: the "4" IS what tells topics apart. */
 function topicTokens(label: string): Set<string> {
   const out = new Set<string>();
+  // Let old filler decay in place. Folding "use" into "land use" would
+  // transfer unrelated mentions, voices and links to the longer phrase.
+  if (!isTopicLabel(label)) return out;
   for (const m of label.matchAll(TOPIC_TOKEN)) {
     const stem = normalize(m[0]);
     if ((stem.length >= 3 || PURE_DIGITS.test(stem)) && !STOPWORDS.has(stem)) out.add(stem);
@@ -791,7 +794,7 @@ export function memoryToGraph(
   const live = opts.live;
 
   const ranked = Object.entries(mem.nodes)
-    .filter(([, n]) => n.weight >= minWeight)
+    .filter(([id, n]) => n.weight >= minWeight && isTopicLabel(n.label ?? id))
     .sort((a, b) => b[1].weight - a[1].weight)
     .slice(0, maxNodes);
   const present = new Set(ranked.map(([id]) => id));

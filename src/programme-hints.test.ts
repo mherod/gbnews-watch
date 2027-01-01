@@ -31,6 +31,16 @@ test("the title groups its initials and apostrophe variants, once per post, also
   expect(programme.resolve("new year")).toBeUndefined();
 });
 
+test("programme initials cannot turn ordinary words into mentions of the show", () => {
+  const slot = { ...special, title: "Foreign Affairs Review" };
+  const hints = programmeHints(slot, [slot])!;
+  const lines = comments("so far", "too far", slot.title, slot.title);
+  const ranked = computeTrends(lines, now, { ...opts, programme: hints });
+  expect(ranked).toHaveLength(1);
+  expect(ranked[0]).toMatchObject({ word: slot.title, recent: 2, authors: 2 });
+  expect(hints.resolve("far")).toBeUndefined();
+});
+
 test("the guide cannot create topics or grant a solitary account a boost", () => {
   expect(computeTrends([], now, opts)).toEqual([]);
   const repeated = comments("NYE", "NYE").map((c, i) => ({ ...c, author: String(i), authorUuid: "same" }));

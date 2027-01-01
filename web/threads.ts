@@ -1,7 +1,7 @@
 import { collapseEchoes, type Echoed } from "../src/echoes";
 import { entityPattern, matchEntityAt } from "../src/entities";
 import type { TopicGraph } from "../src/graph";
-import { canStandAlone, normalize, stripNonProse, termRegex, TOPIC_TOKEN, type Trend } from "../src/trending";
+import { isTopicLabel, stripNonProse, termRegex, TOPIC_TOKEN, type Trend } from "../src/trending";
 import type { WireComment, WireRecord } from "../src/wire";
 
 export type Post = Echoed<WireRecord & { timeMs: number; chatty?: number }>;
@@ -84,14 +84,13 @@ export function threadMatches(thread: Thread, filter: string | null, re: RegExp 
 
 // A greeting or a reaction can trend without being a useful destination.
 const chat = new Set(("all best brilliant day evening enough everyone family feel great guys hello hi hope " +
-  "live lol looking lovely mentioned missed morning news night please right send show start thanks today tonight " +
+  "live lol looking lovely mentioned missed morning news night please send show start thanks today tonight " +
   "watch watching wish wishes work year yes yesterday yoursay").split(" "));
 
 export function usefulTopic(label: string) {
-  const words = label.toLowerCase().split(/\s+/);
-  if (label.toLowerCase() === "gb news") return false;
-  if (words.length === 1 && !canStandAlone(normalize(label))) return false;
-  return !chat.has(words[0]!) && !/^(rid of|good (morning|evening|night))\b/i.test(label);
+  const lower = label.toLowerCase();
+  if (lower === "gb news" || !isTopicLabel(lower)) return false;
+  return !chat.has(lower.split(/\s+/, 1)[0]!) && !/^(rid of|good (morning|evening|night))\b/.test(lower);
 }
 
 /** Known entities need not be trending to explain a particular conversation.
@@ -100,9 +99,10 @@ export function topicIndex(trends: Trend[], graph: TopicGraph, threads: Thread[]
   const labels = new Map<string, string>();
   for (const thread of threads) {
     for (const c of messages(thread)) {
-      const tokens = stripNonProse(c.body).match(TOPIC_TOKEN) ?? [];
+      const matches = [...stripNonProse(c.body).matchAll(TOPIC_TOKEN)];
+      const tokens = matches.map(m => m[0]);
       for (let i = 0; i < tokens.length; i++) {
-        const hit = matchEntityAt(tokens, i);
+        const hit = matchEntityAt(tokens, i, matches);
         if (!hit || !usefulTopic(hit.canonical)) continue;
         labels.set(hit.canonical.toLowerCase(), hit.canonical);
         i += hit.length - 1;

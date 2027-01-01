@@ -147,6 +147,10 @@ export const ENTITIES: Entity[] = [
   { canonical: "Gaza", category: "other", aliases: [caps("gaza")] },
   { canonical: "ULEZ", category: "other", aliases: [{ text: "ulez" }] },
   { canonical: "Net Zero", category: "other", aliases: [{ text: "net zero" }, { text: "netzero" }] },
+  // Count the political phrases as units. Ordinary "you're right" and
+  // "nothing left" must never add mentions to either one.
+  { canonical: "Far right", category: "other", mergeTopics: true, aliases: [{ text: "far right" }, { text: "far-right" }] },
+  { canonical: "Far left", category: "other", mergeTopics: true, aliases: [{ text: "far left" }, { text: "far-left" }] },
   { canonical: "Monarchy", category: "other", aliases: [{ text: "monarchy" }, { text: "royal family" }] },
 
   // ---- GB News-isms: presenters and channel vocabulary the room uses ----
@@ -213,6 +217,11 @@ const DOUBLE = new Map<string, AliasEntry>();
 const PATTERNS = new Map<string, string>();
 const TOPIC_ALIASES = new Map<string, string>();
 
+// Detection and filtering must agree about "far right" and "far-right".
+// A sentence break in "too far. Right then" separates two unrelated words.
+const wordGap = String.raw`(?:\s+|[-‐‑])`;
+const validGap = new RegExp("^" + wordGap + "$");
+
 function indexEntity(e: Entity): void {
   const forms = new Set<string>([e.canonical.toLowerCase()]);
   for (const a of e.aliases) {
@@ -232,7 +241,7 @@ function indexEntity(e: Entity): void {
   // Longest form first so a multi-word alias wins over a bare word in highlights.
   PATTERNS.set(
     e.canonical,
-    [...forms].sort((a, b) => b.length - a.length).map(escapeRegex).join("|"),
+    [...forms].sort((a, b) => b.length - a.length).map(s => escapeRegex(s).replaceAll(" ", wordGap)).join("|"),
   );
 }
 
@@ -303,7 +312,7 @@ export interface EntityHit {
  * starts uppercase, so "reform" the verb is ignored while "Reform" the party is
  * caught. Returns null when nothing matches.
  */
-export function matchEntityAt(tokens: readonly string[], i: number): EntityHit | null {
+export function matchEntityAt(tokens: readonly string[], i: number, matches?: readonly RegExpExecArray[]): EntityHit | null {
   const t0 = tokens[i];
   if (t0 === undefined) return null;
   const lower0 = t0.toLowerCase().replace(/['’]s$/, "");
@@ -311,8 +320,14 @@ export function matchEntityAt(tokens: readonly string[], i: number): EntityHit |
 
   const t1 = tokens[i + 1];
   if (t1 !== undefined) {
-    const d = DOUBLE.get(`${lower0} ${t1.toLowerCase().replace(/['’]s$/, "")}`);
-    if (d && (!d.requireCaps || cap0)) return { canonical: d.canonical, length: 2 };
+    const lower1 = t1.toLowerCase().replace(/['’]s$/, "");
+    const d = DOUBLE.get(`${lower0} ${lower1}`);
+    if (d && (!d.requireCaps || cap0)) {
+      const first = matches?.[i], second = matches?.[i + 1];
+      if (!first || !second || validGap.test(first.input.slice(first.index + t0.length, second.index))) {
+        return { canonical: d.canonical, length: 2 };
+      }
+    }
   }
 
   const s = SINGLE.get(lower0) ?? SINGLE.get(entityStem(lower0));

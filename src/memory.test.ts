@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   canonicalizeTrends,
+  consolidateMemory,
   decayMemory,
   deserializeMemory,
   edgeKey,
@@ -473,6 +474,19 @@ test("a lone old spelling migrates before a full-name topic exists", () => {
   reinforceMemory(restored, [c("1", "Cristo and Christo", "b")], [t("Cristo"), t("Christo")], NOW);
   expect(Object.keys(restored.nodes)).toEqual(["cristo foufas"]);
   expect(restored.nodes["cristo foufas"]?.weight).toBe(3);
+});
+
+test("old filler cannot donate its weight or links to a new phrase or take its map slot", () => {
+  const old = emptyMemory(NOW);
+  for (const [label, weight] of [["use", 14], ["far", 18], ["Far right", 2], ["land use", 3]] as const) {
+    old.nodes[label.toLowerCase()] = { label, weight, authors: [], sentSum: 0, sentCount: 0, lastSeen: NOW };
+  }
+  old.edges[edgeKey("use", "far")] = { weight: 5, lastSeen: NOW };
+  const restored = deserializeMemory(serializeMemory(old), NOW);
+  consolidateMemory(restored);
+  const graph = memoryToGraph(restored, { maxNodes: 2 });
+  expect(graph.nodes.map(n => [n.label, n.mentions])).toEqual([["land use", 3], ["Far right", 2]]);
+  expect(graph.links).toHaveLength(0);
 });
 
 test("a digit difference is content, not a typo — Channel 5 stays whole", () => {

@@ -163,6 +163,55 @@ test("isolated modifiers do not take a slot or inflate a name that includes one"
   expect(topics[0]).toMatchObject({ word: "Big Ben", recent: 2, authors: 2 });
 });
 
+test("repeated conversational words stay out even with headline support or empty slots", () => {
+  const words = [
+    "use", "USES", "used", "using", "Far", "farther", "further", "often", "especially",
+    "continue", "coming", "talking", "allow", "set", "thousands", "million", "OMG",
+  ];
+  const lines = words.flatMap(word => fromMany(word, 2));
+  const corpus = { stems: new Set(words.map(normalize)), phrases: new Set<string>() };
+  expect(computeTrends(lines, NOW, { corpus })).toEqual([]);
+  expect(computeTrends([c("Use it. Too far.")], NOW)).toEqual([]);
+});
+
+test("a pair of generic words cannot become a topic by itself", () => {
+  for (const body of ["far better", "use less", "far worse", "Use Far Less", "Far Too Often", "straight away"]) {
+    expect(computeTrends(fromMany(body, 3), NOW)).toEqual([]);
+  }
+});
+
+test("keep meaningful phrases and short subjects without counting unrelated uses of their modifiers", () => {
+  const lines = [
+    ...fromMany("I use it", 6), ...fromMany("so FAR", 6),
+    ...fromMany("land use", 2), ...fromMany("the far right", 2),
+    ...fromMany("we use gas", 2), ...fromMany("oil", 2), ...fromMany("EU", 2),
+  ];
+  const trends = computeTrends(lines, NOW, { limit: 8, minTrends: 0 });
+  expect(trends.map(t => t.word.toLowerCase()).sort()).toEqual(["eu", "far right", "gas", "land use", "oil"]);
+  for (const trend of trends) {
+    expect(trend.recent).toBe(2);
+    expect(lines.filter(line => termRegex(trend.word, trend.pattern).test(line.body))).toHaveLength(2);
+  }
+});
+
+test("far left and far right need the whole phrase, with or without a hyphen", () => {
+  for (const side of ["left", "right"]) {
+    const lines = [
+      c(`the far ${side}`, { author: "a" }),
+      c(`Far-${side} politics`, { author: "b" }),
+      ...fromMany(side === "left" ? "nothing left" : "you are right", 3),
+      ...fromMany(`Too far. ${side} again.`, 2),
+    ];
+    const trends = computeTrends(lines, NOW, { minTrends: 0 });
+    expect(trends).toHaveLength(1);
+    const [topic] = trends;
+    expect(topic!.word.toLowerCase()).toBe(`far ${side}`);
+    expect(topic).toMatchObject({ authors: 2, recent: 2 });
+    const re = termRegex(topic!.word, topic!.pattern);
+    expect(lines.filter(line => re.test(line.body))).toEqual(lines.slice(0, 2));
+  }
+});
+
 test("a possessive and an unquoted name share a clean, filterable label", () => {
   const lines = [c("Dougie’s", { author: "a" }), c("‘Dougie’", { author: "b" }), c("Dougie", { author: "c" })];
   const [topic] = computeTrends(lines, NOW);

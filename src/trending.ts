@@ -33,6 +33,11 @@ export const STOPWORDS = new Set(
     + "everything nothing anything please thanks thank yeah okay gonna wanna every always "
     + "never ever mean means give gives took take time long lot bit sure today tonight "
     + "probably maybe sometimes sometime quite pretty correct wrong agree agreed done says told tell let lets "
+    // Frequency, emphasis and reactions recur across unrelated conversations.
+    + "often usually rarely hardly almost nearly mostly especially simply exactly certainly clearly "
+    + "obviously absolutely completely totally literally basically definitely surely perhaps indeed omg "
+    + "allow allowed allowing continue continued continuing coming using try tried trying able "
+    + "happen happened happening regarding "
     + "stand put keep keeps got getting such next else anyway already "
     + "cheers hello guys love loved loving funny haha amazing lovely brilliant great nice enjoy enjoying "
     // contraction stems left behind when a non-standard apostrophe splits the word
@@ -179,15 +184,29 @@ export function normalize(word: string): string {
 // Keep "always" and "alway" (and "cheers" and "cheer") out of both paths.
 for (const word of [...STOPWORDS]) STOPWORDS.add(normalize(word));
 
-// These words can be essential to a name (Big Ben, New York, High Court).
-// Don't count isolated uses towards that name or let them crowd it out.
+// Keep these inside phrases (Big Ben, far right, land use, used cars).
+// Isolated mentions must neither inflate the phrase nor crowd it out.
 const phraseOnly = new Set((
   "big small little huge high low new old real same first last latest main " +
-  "bring brought stay started went absolute interesting"
+  "far farther further near left right better worse best worst less extra straight away " +
+  "hundred thousand million billion " +
+  "use used set talking start bring brought stay started went absolute interesting wonder"
 ).split(" ").map(normalize));
 
 export function canStandAlone(stem: string) {
-  return !STOPWORDS.has(stem) && !phraseOnly.has(stem);
+  return !STOPWORDS.has(stem) && !phraseOnly.has(stem) && !PURE_DIGITS.test(stem);
+}
+
+function isTopicPhrase(stems: string[]) {
+  // In "use gas" the subject is gas. In "land use" both words matter.
+  if (stems.length === 2 && (stems[0] === "use" || stems[1] === "far")) return false;
+  return stems.some(canStandAlone);
+}
+
+/** Apply the current rules to labels saved by older versions of the detector.
+ * A recognised phrase such as "Far left" can have two ambiguous parts. */
+export function isTopicLabel(label: string) {
+  return isTopicPhrase(label.split(/\s+/).map(normalize)) || !!entityPattern(label);
 }
 
 /** Capitalised but not SHOUTING — a rough proper-noun signal (names, places). */
@@ -372,7 +391,7 @@ export function computeTrends(comments: readonly TrendInput[], now: number, opti
     const entIdx = new Set<number>();
     const seenEnt = new Set<string>();
     for (let i = 0; i < tokens.length; ) {
-      const known = matchEntityAt(tokens, i);
+      const known = matchEntityAt(tokens, i, matches);
       const scheduled = during ? programme?.match(tokens, matches, i) : null;
       // A complete known name wins over another host's first name.
       const hit = scheduled && (!known || scheduled.length > known.length) ? scheduled : known;
@@ -421,7 +440,8 @@ export function computeTrends(comments: readonly TrendInput[], now: number, opti
       if (!isPhrasePart(a) || !isPhrasePart(b)) continue;
       const guided = during && programme?.titlePairs.has(a + " " + b);
       if (!guided && (isBoilerplate(a) || isBoilerplate(b))) continue;
-      if (!isContentWord(a) && !isContentWord(b)) continue; // "5 6" is not a topic
+      // Repetition alone doesn't turn "far better" or "5 6" into a subject.
+      if (!isTopicPhrase([a, b])) continue;
       const key = `${a} ${b}`;
       if (seenBi.has(key)) continue;
       seenBi.add(key);
@@ -461,7 +481,8 @@ export function computeTrends(comments: readonly TrendInput[], now: number, opti
       const guided = during && (programme?.titlePairs.has(a + " " + b) || programme?.titlePairs.has(b + " " + d));
       if (!guided && (!cap || isBoilerplate(a) || isBoilerplate(b) || isBoilerplate(d))) continue;
       if (!isPhrasePart(a) || !isPhrasePart(b) || !isPhrasePart(d)) continue;
-      if ([a, b, d].filter(isContentWord).length < 2) continue; // names need words
+      const parts = [a, b, d];
+      if (parts.filter(isContentWord).length < 2 || !isTopicPhrase(parts)) continue;
       const key = `${a} ${b} ${d}`;
       if (seenTri.has(key)) continue;
       seenTri.add(key);
