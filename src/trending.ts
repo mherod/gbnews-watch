@@ -46,6 +46,11 @@ export const STOPWORDS = new Set(
     + "wont cant dont didnt doesnt isnt arent wasnt werent wouldnt couldnt shouldnt havent").split(/\s+/),
 );
 
+export interface CaptionMention {
+  at: number;
+  excerpt: { before: string; match: string; after: string };
+}
+
 export interface Trend {
   word: string;
   recent: number;
@@ -63,11 +68,11 @@ export interface Trend {
   hint?: ProgrammeReason;
   /** The matched viewer topic can be shorter than the final label from memory.
    * Keep its unaided score so a lingering chip can shed the temporary lift. */
-  caption?: {
+  caption?: CaptionMention & {
     topic: string;
-    at: number;
+    /** Other corroborated terms that memory resolved to this same trend. */
+    related?: string[];
     baseScore: number;
-    excerpt: { before: string; match: string; after: string };
   };
   /** Distinct voices (authors) behind this trend; <2 means single-voice filler. */
   authors?: number;
@@ -359,23 +364,38 @@ function captionExcerpt(body: string, { start, end }: CaptionHit) {
 
 /** Index only phrases the audience is already discussing. Keep entity hits
  * separate so "reform" the verb cannot corroborate the party. */
-function captionEvidence(real: Trend[], lines: readonly CaptionLine[], now: number, programme?: ProgrammeHints) {
-  const named = new Map<string, CaptionHit>();
-  const spoken = new Map<string, CaptionHit>();
-  const once = new Map<string, string>();
+function indexCaptions(words: string[], lines: readonly CaptionLine[], purpose: "ranking" | "history", programme?: ProgrammeHints) {
+  const named = new Map<string, CaptionHit[]>();
+  const spoken = new Map<string, CaptionHit[]>();
+  let body = "";
+  // Each cue has one broadcast time. If a caption ends with the same
+  // phrase the next one starts with, keep the text but offer one stop.
+  const record = (index: Map<string, CaptionHit[]>, key: string, hit: CaptionHit) => {
+    const hits = index.get(key) ?? [];
+    const previous = hits.at(-1);
+    const overlap = purpose === "history" && previous && previous.end + 1 === hit.start
+      && body.slice(previous.start, previous.end).toLowerCase() === body.slice(hit.start, hit.end).toLowerCase();
+    if (previous?.at === hit.at || overlap) hits.pop();
+    hits.push(hit);
+    index.set(key, hits);
+  };
+  const lastLine = new Map<string, string>();
   const stemKey = (label: string) => label.split(/\s+/).map(normalize).join(" ");
-  const wanted = new Set(real.map(t => stemKey(t.word)));
+  const wanted = new Set(words.map(stemKey));
   // A sentence can wrap across several cues. Keep each cue's end offset so
   // a match gets the time of its final word, even when that word is an alias.
   const cues: { end: number; at: number; key: string }[] = [];
-  let body = "";
-  for (const line of recentCaptions(lines, now, programme?.start)) {
+  for (const line of lines) {
     const prev = cues.at(-1);
     const at = Date.parse(line.at);
+    if (programme && at < programme.start) continue;
     const text = stripNonProse(line.text, " … ").trim();
     const key = text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-    if (prev && (at <= prev.at || key === prev.key)) continue;
-    if (prev) body += at - prev.at > 6_000 ? " … " : " ";
+    const gap = prev && at - prev.at > 6_000;
+    // A replay is never extra evidence. Identical words spoken again after
+    // a break are still a separate time a reader can visit.
+    if (prev && (at <= prev.at || (key === prev.key && (!gap || purpose === "ranking")))) continue;
+    if (prev) body += gap ? " … " : " ";
     body += text;
     cues.push({ end: body.length, at, key });
   }
@@ -393,7 +413,7 @@ function captionEvidence(real: Trend[], lines: readonly CaptionLine[], now: numb
       at: cue.at, start: matches[i - length + 1]!.index, end: m.index + m[0].length,
     });
     if (hit) {
-      named.set(hit.canonical, span(hit.length));
+      record(named, hit.canonical, span(hit.length));
       trail.length = 0;
       continue;
     }
@@ -404,23 +424,57 @@ function captionEvidence(real: Trend[], lines: readonly CaptionLine[], now: numb
     if (trail.length > 4) trail.shift(); // two endpoints and up to two linking words
     for (let size = 2; size <= trail.length; size++) {
       const key = trail.slice(-size).join(" ");
-      if (wanted.has(key)) spoken.set(key, span(size));
+      if (wanted.has(key)) record(spoken, key, span(size));
     }
-    // One ordinary word needs a second distinct line, not a stutter.
     if (!wanted.has(stem)) continue;
-    if (once.has(stem) && once.get(stem) !== cue.key) spoken.set(stem, span(1));
-    once.set(stem, cue.key);
+    if (purpose === "ranking" && lastLine.get(stem) === cue.key) continue;
+    lastLine.set(stem, cue.key);
+    record(spoken, stem, span(1));
   }
   return (word: string) => {
     const entity = !!entityPattern(word) || !!programme?.cues.has(word);
-    const hit = entity ? named.get(word) : spoken.get(stemKey(word));
-    if (!hit || !usefulTopic(word)) return;
+    const hits = entity ? named.get(word) : spoken.get(stemKey(word));
+    if (!hits || !usefulTopic(word)) return;
+    return { body, hits, entity };
+  };
+}
+
+function captionEvidence(real: Trend[], lines: readonly CaptionLine[], now: number, programme?: ProgrammeHints) {
+  const lookup = indexCaptions(real.map(t => t.word), recentCaptions(lines, now), "ranking", programme);
+  return (word: string) => {
+    const found = lookup(word);
+    if (!found) return;
+    const { body, hits, entity } = found;
+    // One ordinary word needs a second distinct line, not a stutter.
+    if (!entity && !word.includes(" ") && hits.length < 2) return;
+    const hit = hits.at(-1)!;
     const lift = entity || word.includes(" ") ? 0.25 : 0.15;
     return {
       at: hit.at, excerpt: captionExcerpt(body, hit),
       factor: 1 + lift * (1 - (now - hit.at) / CAPTION_WINDOW_MS),
     };
   };
+}
+
+/** Browse only a topic the live detector has already corroborated. This index
+ * runs for the open preview alone and never feeds scores or comment counts. */
+export function captionMentions(
+  caption: NonNullable<Trend["caption"]>, history: readonly CaptionLine[], programme?: ProgrammeHints,
+): CaptionMention[] {
+  // Prefer the primary term when two parts of a merged trend share a cue.
+  const words = [...(caption.related ?? []), caption.topic];
+  const lookup = indexCaptions(words, history, "history", programme);
+  const mentions = new Map<number, CaptionMention>();
+  // A preview can open before the history request finishes, or while offline.
+  mentions.set(caption.at, { at: caption.at, excerpt: caption.excerpt });
+  for (const word of words) {
+    const found = lookup(word);
+    if (!found) continue;
+    for (const hit of found.hits) {
+      mentions.set(hit.at, { at: hit.at, excerpt: captionExcerpt(found.body, hit) });
+    }
+  }
+  return [...mentions.values()].sort((a, b) => a.at - b.at);
 }
 
 /**

@@ -839,14 +839,17 @@ function topProgrammes(n: MemoryNode): TopicNode["onAir"] {
 
 const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** Two short forms may resolve to a single topic. Preserve its latest caption
- * match and the strongest score it would have had without captions. */
+/** Two short forms may resolve to one topic. Keep both for browsing, the
+ * latest match for the preview and the strongest score without captions. */
 function mergeSupport(existing: Trend, t: Trend) {
   const caption = !existing.caption || (t.caption && t.caption.at > existing.caption.at)
     ? t.caption : existing.caption;
   if (caption) {
     const baseScore = Math.max(existing.caption?.baseScore ?? existing.score, t.caption?.baseScore ?? t.score);
+    const topics = new Set([existing.caption, t.caption].flatMap(c => c ? [c.topic, ...(c.related ?? [])] : []));
+    topics.delete(caption.topic);
     existing.caption = { ...caption, baseScore };
+    if (topics.size) existing.caption.related = [...topics];
   }
   existing.recent = Math.max(existing.recent, t.recent);
   existing.score = Math.max(existing.score, t.score);

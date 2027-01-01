@@ -50,8 +50,13 @@ someone hits send.
   keyboard, to see the matching words in context and the UK broadcast time.
   The preview shows up to 140 characters on each side of the match and can
   include a neighbouring sentence when the phrase starts or ends a thought.
+  It opens on the newest mention. When there are several, use **Earlier**
+  and **Later**, the left and right arrow keys, or swipe across the quote.
+  Swipe right to go back and left to go forward. New captions leave the
+  selected quote in place. The preview searches up to ten minutes of the
+  current programme, limited to the last 200 available subtitle lines.
   Tap the icon again, tap outside the preview or press Escape to dismiss it.
-  The number counts viewer comments. Select the topic name, count or emoji
+  The number on the topic counts viewer comments. Select the topic name, count or emoji
   to filter the conversation.
   The URL keeps the selection so you can share a filtered view.
 - **Conversation** orders threads by the newest live reply. Each thread shows

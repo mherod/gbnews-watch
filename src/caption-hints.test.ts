@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { programmeHints } from "./programme-hints";
-import { computeTrends, mergeStickyTrends, termRegex, type StickyEntry } from "./trending";
-import type { CaptionLine } from "./wire";
+import { captionMentions, computeTrends, mergeStickyTrends, termRegex, type StickyEntry } from "./trending";
+import { CAPTION_BUFFER, mergeCaptionHistory, type CaptionLine } from "./wire";
 
 const now = Date.parse("2027-01-01T17:00:20Z");
 const time = (age: number) => new Date(now - age * 1000).toISOString();
@@ -62,6 +62,76 @@ test("the excerpt follows the latest matching words, even across multiple subtit
   const [phrase] = rank(posts("cost of living", "cost of living"),
     cue("How has the cost", 6), cue("of", 3), cue("living changed?"));
   expect(phrase?.caption?.excerpt).toEqual({ before: "How has the ", match: "cost of living", after: " changed?" });
+});
+
+test("browsing includes older aliases and split phrases once per broadcast time, without extra votes", () => {
+  const comments = posts("EU", "EU");
+  const live = cue("The EU voted twice. The EU backed the deal.");
+  const lines = [
+    cue("Trade with the European", 303), cue("Union will change.", 300),
+    cue("The EU met yesterday.", 52), cue("the EU met yesterday!", 49), live,
+  ];
+  const [trend] = rank(comments, ...lines);
+  expect(trend).toEqual(rank(comments, live)[0]!);
+  const caption = trend!.caption!;
+  expect(captionMentions(caption, lines)).toEqual([
+    { at: now - 300_000, excerpt: { before: "Trade with the ", match: "European Union", after: " will change." } },
+    { at: now - 52_000, excerpt: { before: "The ", match: "EU", after: " met yesterday." } },
+    { at: now, excerpt: caption.excerpt },
+  ]);
+  expect(captionMentions(caption, [])).toEqual([{ at: now, excerpt: caption.excerpt }]);
+});
+
+test("the first single-word mention is browsable only once two recent lines corroborate it", () => {
+  const comments = posts("railways", "railways");
+  const earlier = cue("Plans for the railway.", 220);
+  const first = cue("We need more railways.", 50);
+  const last = cue("That railway runs through town.");
+  expect(rank(comments, earlier, last)).toEqual(rank(comments));
+  const [topic] = rank(comments, first, last);
+  const mentions = captionMentions(topic!.caption!, [earlier, first, last]);
+  expect(mentions.map(m => m.excerpt.match)).toEqual(["railway", "railways", "railway"]);
+});
+
+test("an immediate replay counts once but the same words after a break have their own time", () => {
+  const comments = posts("EU", "EU");
+  const lines = [cue("In the EU.", 50), cue("In the EU!", 47), cue("In the EU.")];
+  const [trend] = rank(comments, ...lines);
+  expect(trend).toEqual(rank(comments, lines[0]!)[0]!);
+  expect(captionMentions(trend!.caption!, lines).map(m => m.at)).toEqual([now - 50_000, now]);
+});
+
+test("a repeated word at a subtitle seam is one stop, but a new sentence is another", () => {
+  const lines = [
+    cue("We asked the BBC", 28), cue("BBC about the plans.", 25),
+    cue("The reply came from the BBC.", 5), cue("BBC News will have more."),
+  ];
+  const [trend] = rank(posts("BBC", "BBC"), ...lines);
+  const mentions = captionMentions(trend!.caption!, lines);
+  expect(mentions.map(m => m.at)).toEqual([now - 25_000, now - 5_000, now]);
+  expect(mentions[0]!.excerpt.match).toBe("BBC");
+  expect(mentions[0]!.excerpt.after).toBe(" about the plans.");
+});
+
+test("backfill merges by time, keeps live corrections and discards stale, future or invalid lines", () => {
+  const latest = cue("Live text");
+  const history = mergeCaptionHistory([
+    cue("Old version"), cue("Oldest", 599), cue("Stale", 600), cue("Future", -1), cue("", 8),
+    { text: "Invalid", at: "bad" },
+  ], [cue("Middle", 30), latest], now);
+  expect(history).toEqual([cue("Oldest", 599), cue("Middle", 30), latest]);
+  const many = Array.from({ length: CAPTION_BUFFER + 1 }, (_, i) => cue("Item " + i, i));
+  const bounded = mergeCaptionHistory(many, [], now);
+  expect(bounded).toHaveLength(CAPTION_BUFFER);
+  expect(bounded.at(-1)).toEqual(many[0]!);
+});
+
+test("the mention list obeys entity disambiguation and speaker boundaries", () => {
+  const lines = [cue("We should reform the timetable.", 160), cue("Old topic. >> Reform UK will speak. >> New topic.")];
+  const [trend] = rank(posts("Reform", "Reform UK"), ...lines);
+  expect(captionMentions(trend!.caption!, lines)).toEqual([
+    { at: now, excerpt: { before: "", match: "Reform UK", after: " will speak." } },
+  ]);
 });
 
 test("excerpts stop at a break, a speaker change or a stripped link", () => {
@@ -161,6 +231,8 @@ test("a handover cuts off old subtitles and old votes, and guide and captions ca
   const both = run([cue("Cristo")]);
   expect(both.hint).toBe("Presenter");
   expect(both.caption?.at).toBe(now);
+  const history = [cue("Cristo in the last show.", 22), cue("Now Christo.", 19), cue("Cristo")];
+  expect(captionMentions(both.caption!, history, programme).map(m => m.excerpt.match)).toEqual(["Christo", "Cristo"]);
   expect(both.score).toBeCloseTo(rank(comments)[0]!.score * 1.25);
   expect(run([cue("Cristo", 22)])).toEqual(run([]));
   comments[0]!.postedAt = time(25);

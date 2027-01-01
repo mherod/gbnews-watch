@@ -14,12 +14,9 @@ import type { createReplyReader, StreamEvent, StreamedComment } from "./stream";
 import { computeTrends } from "./trending";
 import { programmeHints } from "./programme-hints";
 import { registerPresenterEntities } from "./entities";
-import { recentCaptions, type CaptionLine, type ServerMessage, type Stats, type WireComment } from "./wire";
+import { CAPTION_BUFFER, recentCaptions, type CaptionLine, type ServerMessage, type Stats, type WireComment } from "./wire";
 
 const TOPIC = "comments";
-
-/** About ten minutes of speech for /api/captions. */
-const CAPTION_BUFFER = 200;
 
 /**
  * News-cycle vocabulary from the site's own RSS feed, used by the client to

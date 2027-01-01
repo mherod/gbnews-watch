@@ -11,7 +11,7 @@ import {
   serializeMemory,
   type MemoryInput,
 } from "./memory";
-import type { Trend } from "./trending";
+import { captionMentions, type Trend } from "./trending";
 
 const NOW = 1_000_000_000_000;
 const MIN = 60_000;
@@ -261,6 +261,23 @@ test("a longer remembered label keeps the actual caption match and the strongest
     expect(ranked[0]).toMatchObject({
       word: "railway workers", score: 11.5, caption: { topic: "railway", at: NOW, baseScore: 11, excerpt },
     });
+  }
+});
+
+test("when memory combines two supported trends the preview finds both and counts a shared cue once", () => {
+  const mem = emptyMemory(NOW);
+  reinforceMemory(mem, [c("1", "railway workers")], [t("railway workers")], NOW);
+  const lines = ["The railway is closed.", "Workers will vote.", "Railway workers are meeting."].map((text, i) => ({
+    text, at: new Date(NOW - (2 - i) * 10_000).toISOString(),
+  }));
+  const parts = ["railway", "workers"].map((topic, i) => t(topic, {
+    caption: { topic, at: NOW - (1 - i) * 10_000, baseScore: 9, excerpt: { before: "", match: topic, after: "" } },
+  }));
+  for (const pair of [parts, parts.slice().reverse()]) {
+    const [trend] = canonicalizeTrends(mem, pair);
+    expect(trend?.word).toBe("railway workers");
+    expect(trend?.caption?.topic).toBe("workers");
+    expect(captionMentions(trend!.caption!, lines).map(m => m.at)).toEqual(lines.map(l => Date.parse(l.at)));
   }
 });
 

@@ -30,6 +30,7 @@ import { canonicalTopic, entityPattern, registerPresenterEntities } from "../src
 import { Captions } from "./captions";
 import { TrendChip } from "./trend-chip";
 import { trendPreview } from "./trend-preview";
+import { useCaptionMentions } from "./use-caption-mentions";
 import type { HlTerm } from "./comment";
 import { ConversationThread } from "./thread";
 import { groupThreads, matchesFilter, relatedTopics, threadMatches, topicIndex, usefulTopic } from "./threads";
@@ -349,18 +350,22 @@ function Sparkline({ postedAt, now }: { postedAt: number[]; now: number }) {
 }
 
 // ---------------------------------------------------------------- header
-function Trends({ trends, filter, onToggle, emoji, programmeTitle }: {
+function Trends({ trends, filter, onToggle, emoji, programmeTitle, programme, captions }: {
   trends: Trend[];
   filter: string | null;
   onToggle: (word: string) => void;
   emoji: EmojiCount[];
   programmeTitle?: string;
+  programme: ProgrammeHints;
+  captions: CaptionLine[];
 }) {
   const row = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({ left: false, right: false });
   const lastRank = useRef(new Map<string, number>());
   const [moves, setMoves] = useState(new Map<string, string>());
   const [preview, dispatchPreview] = useReducer(trendPreview, null);
+  const current = preview && trends.find(t => t.word === preview.word);
+  const mentions = useCaptionMentions(current?.caption, captions, programme);
   const order = trends.map(t => t.word).join("|");
 
   // A rank change gets a small arrow in the count's space. Never push its
@@ -409,6 +414,7 @@ function Trends({ trends, filter, onToggle, emoji, programmeTitle }: {
             {trends.map(t => (
               <TrendChip key={t.word} trend={t} move={moves.get(t.word)} programmeTitle={programmeTitle}
                 open={preview?.word === t.word} dispatchPreview={dispatchPreview}
+                mentions={current === t ? mentions : undefined} selectedAt={preview?.at}
                 active={filter?.toLowerCase() === t.word.toLowerCase()} onToggle={onToggle} />
             ))}
             {emoji.map(e => (
@@ -734,7 +740,8 @@ function App() {
         <div className="wrap">
           <OnAir programme={onAir} next={nextUp} now={now} />
           <Captions lines={captions} now={now} />
-          <Trends trends={trends} filter={filter} onToggle={toggleFilter} emoji={emoji} programmeTitle={onAir?.title} />
+          <Trends trends={trends} filter={filter} onToggle={toggleFilter} emoji={emoji}
+            programmeTitle={onAir?.title} programme={programme} captions={captions} />
           <div ref={conversation} className="conversation" data-view={mobileRoom ? "room" : "feed"}>
             <div className="feed-tools">
               <div className="feed-tools__row">
