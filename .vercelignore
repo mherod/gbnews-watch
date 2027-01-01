@@ -4,3 +4,4 @@ src/*.test.ts
 *.log
 CLAUDE.md
 public
+.programme-captions.json

@@ -1,5 +1,5 @@
 import {
-  useCallback, useEffect, useId, useLayoutEffect, useRef,
+  useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef,
   type Dispatch, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent, type Touch,
 } from "react";
 import { createPortal } from "react-dom";
@@ -12,7 +12,8 @@ interface Props {
   trend: Trend;
   active: boolean;
   open: boolean;
-  mentions?: CaptionMention[];
+  mentions: CaptionMention[];
+  coverageStart?: number;
   selectedAt?: number;
   dispatchPreview: Dispatch<PreviewAction>;
   move?: string;
@@ -21,12 +22,14 @@ interface Props {
 }
 
 export function TrendChip({
-  trend, active, open, mentions = trend.caption ? [trend.caption] : [], selectedAt, dispatchPreview, move, programmeTitle, onToggle,
+  trend, active, open, mentions, coverageStart, selectedAt, dispatchPreview, move, programmeTitle, onToggle,
 }: Props) {
-  const { word, recent, caption, hint } = trend;
+  const { word, recent, hint } = trend;
+  const caption = mentions.at(-1);
+  const matched = trend.caption?.at === caption?.at ? trend.caption?.topic : undefined;
   const index = open ? mentionIndex(mentions, selectedAt) : -1;
   const shown = mentions[index] ?? caption;
-  const excerpt = shown?.excerpt;
+  const excerpt = useMemo(() => shown?.excerpt, [shown]);
   const multiple = open && mentions.length > 1;
   const id = useId();
   const icon = useRef<HTMLButtonElement>(null);
@@ -123,7 +126,7 @@ export function TrendChip({
       window.removeEventListener("resize", position);
       window.removeEventListener("scroll", position, true);
     };
-  }, [open, caption, hide]);
+  }, [open, caption?.at, hide]);
 
   // A short landscape viewport may only fit part of a long quote.
   useLayoutEffect(() => {
@@ -137,10 +140,13 @@ export function TrendChip({
   }, [open, shown?.at, multiple]);
 
   const guide = hint && [hint, programmeTitle].filter(Boolean).join(" · ");
+  const from = coverageStart !== undefined ? ukTime.format(coverageStart) : undefined;
+  const scope = from ? ` since ${from} UK` : programmeTitle ? " this programme" : "";
+  const captionLabel = from ? `Captions from ${from}` : programmeTitle ? "This programme" : "Live captions";
   const source = [
-    caption && (caption.topic.toLowerCase() === word.toLowerCase()
+    caption && (!matched || matched.toLowerCase() === word.toLowerCase()
       ? `In live captions at ${ukTime.format(caption.at)}`
-      : `Live captions matched “${caption.topic}” at ${ukTime.format(caption.at)}`),
+      : `Live captions matched “${matched}” at ${ukTime.format(caption.at)}`),
     guide,
   ].filter(Boolean).join(" · ");
   return (
@@ -157,7 +163,7 @@ export function TrendChip({
       >
         {caption && (
           <button className="trends__caption" ref={icon}
-            aria-label={`Live caption for ${word}, ${mentions.length} on-air ${mentions.length === 1 ? "mention" : "mentions"}`}
+            aria-label={`Live caption for ${word}, ${mentions.length} on-air ${mentions.length === 1 ? "mention" : "mentions"}${scope}`}
             aria-controls={id} aria-expanded={open} aria-describedby={id + "-quote"}
             aria-keyshortcuts={multiple ? "ArrowLeft ArrowRight" : undefined}
             onPointerEnter={e => { if (e.pointerType === "mouse") preview("hover"); }}
@@ -191,7 +197,7 @@ export function TrendChip({
               if (from && to && multiple) step(swipeStep(to.clientX - from.clientX, to.clientY - from.clientY));
             }}>
             <div className="caption-tip__source">
-              <Icon name="captions" size={16} /><span aria-hidden="true">Live captions</span>
+              <Icon name="captions" size={16} /><span aria-hidden="true">{captionLabel}</span>
               {multiple && <span className="sr-only">Mention {index + 1} of {mentions.length} at </span>}
               <time dateTime={new Date(shown.at).toISOString()}>{ukClock.format(shown.at)} UK</time>
             </div>

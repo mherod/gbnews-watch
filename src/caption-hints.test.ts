@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
 import { programmeHints } from "./programme-hints";
-import { captionMentions, captionMentionsByTrend, computeTrends, mergeStickyTrends, termRegex, type StickyEntry } from "./trending";
+import {
+  captionMentions, captionMentionsByTrend, computeTrends, createCaptionSearch, mergeStickyTrends,
+  termRegex, type StickyEntry,
+} from "./trending";
 import { CAPTION_BUFFER, mergeCaptionHistory, type CaptionLine } from "./wire";
 
 const now = Date.parse("2027-01-01T17:00:20Z");
@@ -11,6 +14,11 @@ const posts = (...bodies: string[]) => bodies.map((body, i) => ({
 }));
 const rank = (comments: ReturnType<typeof posts>, ...captions: CaptionLine[]) =>
   computeTrends(comments, now, { minTrends: 0, limit: 12, captions });
+const listing = (age: number) => programmeHints({
+  title: "Evening Live", date: "2027-01-01", start: time(age), end: time(-3600),
+  presenters: ["Cristo Foufas"], type: "Live", description: "", image: null,
+  showSectionId: null, presenterSectionIds: [],
+}, [])!;
 
 test("a named subject wins a tie without borrowing mentions or overwhelming a broader discussion", () => {
   const comments = posts("EU", "EU", "NHS", "NHS", "BBC", "BBC", "BBC");
@@ -101,7 +109,7 @@ test("each subtitle count matches its browsable times before opening any preview
   expect(trends.find(t => t.word === "EU")?.recent).toBe(2);
 });
 
-test("counts include the confirmed match during backfill and track arrivals and expiry", () => {
+test("the fallback without a programme includes the confirmed match and tracks arrivals and expiry", () => {
   const live = cue("A vote in the EU.");
   const trends = rank(posts("EU", "EU"), live);
   const count = (lines: CaptionLine[]) => captionMentionsByTrend(trends, lines).get("EU")?.length;
@@ -111,6 +119,89 @@ test("counts include the confirmed match during backfill and track arrivals and 
   const updated = mergeCaptionHistory(history, [cue("An EU delegate.", -1)], now + 1000);
   expect(captionMentionsByTrend(trends, updated).get("EU")?.map(m => m.at)).toEqual([now, now + 1000]);
   expect(count(mergeCaptionHistory(updated, [cue("EU leaders.", -10)], now + 10_000))).toBe(3);
+});
+
+test("mentions from the opening return for a late discussion without affecting votes or ranking", () => {
+  const programme = listing(5400);
+  const history = [
+    cue("BBC and Cristo last hour.", 5401), cue("Christo opens the show.", 5400),
+    cue("The European", 4803), cue("Union is meeting today.", 4800),
+    cue("The BBC had a report.", 4200), cue("We welcome Cristo.", 3600),
+    cue("The EU has voted.", 1800), cue("A railway line.", 1200),
+  ];
+  const comments = posts("EU", "EU", "BBC", "BBC", "Cristo", "Christo", "railway", "railway");
+  const trends = computeTrends(comments, now, { limit: 10, programme, captions: history });
+  expect(trends).toEqual(computeTrends(comments, now, { limit: 10, programme }));
+  const row = captionMentionsByTrend(trends, history, programme);
+  expect(row.get("Cristo Foufas")?.map(m => m.excerpt.match)).toEqual(["Christo", "Cristo"]);
+  expect(row.get("EU")?.map(m => m.at)).toEqual([now - 4800_000, now - 1800_000]);
+  expect(row.get("EU")?.[0]?.excerpt.match).toBe("European Union");
+  expect(row.get("BBC")).toHaveLength(1);
+  expect(row.has("railway")).toBe(false);
+  expect(captionMentionsByTrend(trends, [...history, cue("Our railways need work.", 900)], programme)
+    .get("railway")).toHaveLength(2);
+  expect(captionMentionsByTrend([{ word: "BBC", weak: true, authors: 1 }], history, programme).size).toBe(0);
+});
+
+test("a stale live match and late backfill cannot leak through the programme boundary", () => {
+  const previous = cue("Our EU report.", 30);
+  const trends = rank(posts("EU", "EU"), previous);
+  const programme = listing(20);
+  expect(trends[0]!.caption).toBeDefined();
+  expect(captionMentionsByTrend(trends, [previous], programme).size).toBe(0);
+  const current = cue("EU talks.", 20);
+  expect(captionMentionsByTrend(trends, [previous, current], programme).get("EU")?.map(m => m.at))
+    .toEqual([programme.start]);
+});
+
+test("a whole programme phrase takes precedence over broad fragments from the topic map", () => {
+  const lines = [
+    cue("We must lower energy bills.", 4800), cue("The energy", 4603), cue("bills arrived.", 4600),
+    cue("Energy production.", 1800), cue("On the energy industry.", 30), cue("Wind energy."),
+  ];
+  const [energy] = rank(posts("energy", "energy"), ...lines);
+  expect(energy!.caption?.topic.toLowerCase()).toBe("energy");
+  const trend = { ...energy!, word: "energy bills", captionAliases: ["energy"] };
+  const row = captionMentionsByTrend([trend], lines, listing(5400));
+  expect(row.get("energy bills")?.map(m => m.excerpt.match)).toEqual(["energy bills", "energy bills"]);
+});
+
+test("a replay with a slightly shifted timestamp does not add a second live match to the archive", () => {
+  const programme = listing(3600);
+  const live = cue("The NHS responded.");
+  const older = cue(live.text, 0.067);
+  const trends = rank(posts("NHS", "NHS"), live);
+  const history = mergeCaptionHistory([older], [live], now, programme);
+  const times = captionMentionsByTrend(trends, history, programme).get("NHS")?.map(m => m.at);
+  expect(times).toEqual([now - 67]);
+});
+
+test("cached programme searches preserve phrases and context across blocks, corrections and new topics", () => {
+  const search = createCaptionSearch();
+  const programme = listing(7200);
+  const lines = Array.from({ length: 601 }, (_, i) => cue("This is line " + i + " of the discussion", 1800 - i * 3));
+  lines[0]!.text = "The BBC opened this evening.";
+  lines[191]!.text = "An update from the European";
+  lines[192]!.text = "Union on the talks.";
+  lines[383]!.text = "We asked the BBC";
+  lines[384]!.text = "BBC for a statement.";
+  lines[575]!.text = "The cost of";
+  lines[576]!.text = "living is rising.";
+  const topics = [{ word: "BBC" }, { word: "EU" }, { word: "cost of living" }];
+  const compare = (history: CaptionLine[], trends = topics) => {
+    const cached = captionMentionsByTrend(trends, history, programme, search);
+    expect(cached).toEqual(captionMentionsByTrend(trends, history, programme));
+    return cached;
+  };
+  for (const n of [191, 192, 193, 201, 384, 391, 576, 577]) compare(lines.slice(0, n));
+  const row = compare(lines);
+  expect(row.get("BBC")).toHaveLength(2);
+  expect(row.get("EU")?.[0]?.excerpt.match).toBe("European Union");
+  expect(row.get("cost of living")).toHaveLength(1);
+  lines[0] = cue("An NHS update.", 1800);
+  expect(compare(lines).get("BBC")).toHaveLength(1);
+  expect(compare(lines, [{ word: "NHS" }]).get("NHS")).toHaveLength(1);
+  expect(captionMentionsByTrend(topics, lines, listing(10), search).size).toBe(0);
 });
 
 test("the first single-word mention is browsable only once two recent lines corroborate it", () => {
@@ -252,11 +343,7 @@ test("support fades, expires, and never outlives the fresh topic in the sticky r
 });
 
 test("a handover cuts off old subtitles and old votes, and guide and captions cannot stack", () => {
-  const programme = programmeHints({
-    title: "Evening Live", date: "2027-01-01", start: time(20), end: time(-3600),
-    presenters: ["Cristo Foufas"], type: "Live", description: "", image: null,
-    showSectionId: null, presenterSectionIds: [],
-  }, []);
+  const programme = listing(20);
   const comments = posts("Christo", "Cristo");
   const run = (captions: CaptionLine[]) => computeTrends(comments, now, { programme, captions })[0]!;
   const both = run([cue("Cristo")]);

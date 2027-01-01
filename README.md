@@ -29,7 +29,7 @@ someone hits send.
 | --- | --- |
 | `/` | the live feed UI |
 | `/ws` | websocket — a snapshot on connect, then one message per comment or subtitle line |
-| `/api/captions` | the last ten minutes or so of subtitles, each with its broadcast time |
+| `/api/captions` | available subtitles for the current programme, with broadcast times and the programme start in epoch milliseconds |
 | `/api/health` | buffered comments, recent subtitles, comments/min, upstream state, connected tabs |
 | `/api/schedule` | the broadcast grid, plus the programme on air right now |
 | `/api/threads/:id?from=<cursor>` | a page of visible replies to a comment, plus an optional cursor for the next page |
@@ -46,7 +46,8 @@ someone hits send.
 - **Trending** shows topics mentioned by at least two accounts. A TV icon
   means the programme title or description helped rank the topic. A microphone
   marks a presenter match. The number beside the subtitles icon counts
-  distinct on-air mentions. The number after the topic counts viewer comments.
+  distinct on-air mentions across the current programme. The number after
+  the topic counts viewer comments.
   Tap or hover over the subtitles icon, or focus the topic with the
   keyboard, to see the matching words in context and the UK broadcast time.
   The preview shows up to 140 characters on each side of the match and can
@@ -54,8 +55,12 @@ someone hits send.
   It opens on the newest mention. When there are several, use **Earlier**
   and **Later**, the left and right arrow keys, or swipe across the quote.
   Swipe right to go back and left to go forward. New captions leave the
-  selected quote in place. The preview searches up to ten minutes of the
-  current programme, limited to the last 200 available subtitle lines.
+  selected quote in place. You can browse back to the opening even if
+  you joined later. Counts reset when the next programme starts. If the
+  first available caption is more than two minutes into the show, the
+  preview shows when caption coverage began in UK time. Gaps in the live feed can leave
+  mentions out. Without a current listing, the preview falls back to the
+  last ten minutes of speech, up to 200 lines.
   Tap the icon again, tap outside the preview or press Escape to dismiss it.
   Select the topic name, its comment count or an emoji to filter the conversation.
   The URL keeps the selection so you can share a filtered view.
@@ -193,9 +198,11 @@ bun run start      # or bun run dev
 ```
 
 The site shows subtitles for as long as that server is running and carries on
-without them when it stops. Sharing costs about one store command for every
-five seconds of speech, and each Vercel instance with a tab open reads every
-four seconds.
+without them when it stops. The live relay writes about once every five
+seconds of speech. Each Vercel instance with a tab open reads the latest
+40 lines every four seconds. The source also saves the programme transcript
+once a minute or every 30 new lines, whichever comes first. The shared
+store expires that snapshot at the end of the programme.
 
 If you would rather have the shared-upstream model and flat pricing, this same
 server runs unchanged on any host that keeps a process alive — `bun run start`
@@ -209,6 +216,7 @@ behind a reverse proxy is the whole deployment.
 | `src/realtime.ts` | the websocket subscription and its reconnect loop |
 | `src/stream.ts` | merges both sources into one de-duplicated stream |
 | `src/captions.ts` | live subtitles — finding, following and sharing them |
+| `src/caption-history.ts` | programme transcript, storage and recovery for late arrivals |
 | `src/thread-context.ts` | bounded cache of public original comments and immediate parents |
 | `src/schedule.ts`, `src/tv-listings.ts`, `src/airtime.ts` | TV listings, channel metadata and programme boundaries |
 | `src/programme-hints.ts` | temporary aliases and vocabulary for the current programme |
@@ -302,7 +310,11 @@ The browser and the server use the same topic detector.
   the same aliases as the comments. The lift fades over two minutes and
   ends at programme change. If the guide and captions both match, only
   the stronger lift applies. The shared map still learns from comments
-  alone. When subtitles stop, ranking continues with the other signals.
+  alone. The subtitle button can still show earlier mentions of a current
+  viewer topic after its lift has expired. When the topic map combines
+  words into a phrase, the count prefers that phrase over its individual
+  words. Recognised aliases still count together. When subtitles stop,
+  ranking continues with the other signals.
 - **`entities.ts`** merges aliases into one canonical topic and carries the
   disambiguation this particular corpus demands: `UN` only counts when
   capitalised, because the audience writes "wrong'un" considerably more often
@@ -393,6 +405,14 @@ segments, each arriving about three seconds after it ends. `captions.ts` checks
 it every two seconds and turns cue times into broadcast times. A cue that
 crosses a segment boundary is written in both, so matching words with touching
 times count once, while the same words after a gap are kept.
+
+The server uses the same listings as the programme header. It keeps cues
+from the scheduled start up to, but excluding, the next boundary. A new
+tab fetches this history once, then adds incoming subtitles by broadcast
+time. The server combines the saved transcript and live relay to bridge
+restarts. In local development without a shared store, the transcript
+survives in `.programme-captions.json`. The short playlist cannot recover
+speech missed while the source was offline.
 
 The playlist's address comes from YouTube's unofficial player API, using the
 same client that yt-dlp uses. It is tied to one IP address and expires after

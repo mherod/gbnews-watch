@@ -842,6 +842,9 @@ const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** Two short forms may resolve to one topic. Keep both for browsing, the
  * latest match for the preview and the strongest score without captions. */
 function mergeSupport(existing: Trend, t: Trend) {
+  const aliases = new Set([...(existing.captionAliases ?? []), ...(t.captionAliases ?? []), t.word]);
+  aliases.delete(existing.word);
+  if (aliases.size) existing.captionAliases = [...aliases];
   const caption = !existing.caption || (t.caption && t.caption.at > existing.caption.at)
     ? t.caption : existing.caption;
   if (caption) {
@@ -934,7 +937,7 @@ export function canonicalizeTrends(mem: TopicMemory, trends: readonly Trend[]): 
       existing.pattern = [existing.pattern, escapeRegex(t.word.toLowerCase())].filter(Boolean).join("|");
       continue;
     }
-    const canonical: Trend = { ...t, word, pattern };
+    const canonical: Trend = { ...t, word, pattern, captionAliases: [t.word] };
     byNode.set(best, canonical);
     out.push(canonical);
   }

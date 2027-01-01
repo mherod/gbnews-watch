@@ -1,3 +1,4 @@
+import { createCaptionHistory, type CaptionStorage } from "./caption-history";
 import { buildCorpus, corpusFromJson, corpusToJson, parseRssTitles, type CorpusJson } from "./corpus";
 import { deserializeMemory, emptyMemory, reinforceMemory, serializeMemory } from "./memory";
 import { resolveRoomStore, resolveSnapshotStore, type RoomStore } from "./room-store";
@@ -156,6 +157,8 @@ export interface CommentServerOptions {
   source: AsyncIterable<StreamEvent>;
   /** Subtitles for the programme on air. Leave out to run without them. */
   captions?: AsyncIterable<CaptionLine>;
+  /** Only the source of the live relay may publish programme checkpoints. */
+  captionStorage?: CaptionStorage;
   /** Retire this producer without closing Bun's shared hot-reload listener. */
   signal?: AbortSignal;
   /** A reader scoped to this channel, separate from live posts. */
@@ -276,6 +279,7 @@ export function startCommentServer(options: CommentServerOptions): CommentServer
 
   const recent: WireComment[] = [];
   const spoken: CaptionLine[] = [];
+  const history = createCaptionHistory({ schedule, ...options.captionStorage });
   /**
    * When each comment was *posted*, not when we saw it — the startup backfill
    * arrives at once but spans the preceding minutes, and stamping it with the
@@ -377,8 +381,8 @@ export function startCommentServer(options: CommentServerOptions): CommentServer
           ok: true, container: containerUuid, buffered: recent.length, comments: recent,
           captions: recentCaptions(spoken, Date.now()), ...stats(),
         }),
-      "/api/captions": () =>
-        Response.json({ captions: spoken }, { headers: { "Cache-Control": "no-store" } }),
+      "/api/captions": async () =>
+        Response.json(await history.read(spoken), { headers: { "Cache-Control": "no-store" } }),
       "/api/threads/:id": {
         GET: async request => {
           const thread = request.params.id;
@@ -473,6 +477,7 @@ export function startCommentServer(options: CommentServerOptions): CommentServer
     try {
       for await (const caption of lines) {
         if (stopped) return;
+        history.record(caption);
         spoken.push(caption);
         if (spoken.length > CAPTION_BUFFER) spoken.shift();
         publish({ type: "caption", caption, stats: stats() });

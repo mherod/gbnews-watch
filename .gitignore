@@ -39,6 +39,8 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 .room-memory.json
 # the dev server's persisted schedule snapshot (same seam, schedule key)
 .schedule-cache.json
+# Current programme subtitles when no shared store is configured
+.programme-captions.json
 
 # IntelliJ based IDEs
 .idea

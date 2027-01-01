@@ -11,7 +11,8 @@ import {
   serializeMemory,
   type MemoryInput,
 } from "./memory";
-import { captionMentions, type Trend } from "./trending";
+import { programmeHints } from "./programme-hints";
+import { captionMentions, captionMentionsByTrend, type Trend } from "./trending";
 
 const NOW = 1_000_000_000_000;
 const MIN = 60_000;
@@ -279,6 +280,23 @@ test("when memory combines two supported trends the preview finds both and count
     expect(trend?.caption?.topic).toBe("workers");
     expect(captionMentions(trend!.caption!, lines).map(m => m.at)).toEqual(lines.map(l => Date.parse(l.at)));
   }
+});
+
+test("when only the merged short forms were spoken, the programme can still find both", () => {
+  const mem = emptyMemory(NOW);
+  reinforceMemory(mem, [c("1", "railway workers")], [t("railway workers")], NOW);
+  const programme = programmeHints({
+    title: "The Debate", start: new Date(NOW - 60 * MIN), end: new Date(NOW + MIN),
+    type: "Live", date: "2001-09-09", description: "", image: null,
+    showSectionId: null, presenterSectionIds: [], presenters: [],
+  }, []);
+  const trends = canonicalizeTrends(mem, [t("railway", { authors: 2 }), t("workers", { authors: 2 })]);
+  const lines = ["A railway station.", "Workers on strike.", "Workers agree to reopen the railway."].map((text, i) => ({
+    at: new Date(NOW - (40 - i) * MIN).toISOString(), text,
+  }));
+  expect(trends[0]?.caption).toBeUndefined();
+  expect(captionMentionsByTrend(trends, lines, programme).get("railway workers")?.map(m => m.at))
+    .toEqual(lines.map(l => Date.parse(l.at)));
 });
 
 test("canonicalization heals a shouted remembered label from live evidence", () => {

@@ -228,11 +228,18 @@ export async function* readSharedCaptions(
   }
 }
 
-/** The captions this server can reach: YouTube's own, or the ones shared with it. */
-export function liveCaptions(signal?: AbortSignal): AsyncIterable<CaptionLine> | undefined {
-  // Never the file fallback. Captions are only worth storing for another server.
+/** The live feed and the programme archive must agree on which server writes. */
+export function captionFeed(dev: boolean, signal?: AbortSignal) {
   const store = resolveSnapshotStore(false, SHARED_KEY, "");
-  if (Bun.env.VERCEL) return store ? readSharedCaptions(store, { signal }) : undefined;
+  const captionStorage = {
+    readOnly: Boolean(Bun.env.VERCEL),
+    relay: store,
+    storeFor: (start: number) =>
+      resolveSnapshotStore(dev, `gbnews-watch:programme-captions:v1:${start}`, ".programme-captions.json"),
+  };
+  if (captionStorage.readOnly) {
+    return { captionStorage, captions: store ? readSharedCaptions(store, { signal }) : undefined };
+  }
   const lines = followCaptions({ signal });
-  return store ? shareCaptions(lines, store) : lines;
+  return { captionStorage, captions: store ? shareCaptions(lines, store) : lines };
 }

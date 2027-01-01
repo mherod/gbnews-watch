@@ -132,6 +132,11 @@ test("subtitles reach open tabs, and a new tab gets only what was just said", as
   const more = Promise.withResolvers<void>();
   const server = startCommentServer({
     html: new Response("ok"), port: 0, source, roomStore: null,
+    schedule: async () => [{
+      title: "The Live Show", date: "2027-01-01", type: "Live", presenters: [], description: "",
+      start: new Date(now - 3600_000), end: new Date(now + 3600_000),
+      image: null, showSectionId: null, presenterSectionIds: [],
+    }],
     captions: (async function* () {
       yield line(600, "before the break");
       yield line(3, "welcome back");
@@ -159,6 +164,42 @@ test("subtitles reach open tabs, and a new tab gets only what was just said", as
     source.emit({ type: "comment", comment: comment() });
     expect((await posted).type).toBe("comment");
     socket.close();
+  } finally {
+    source.end();
+    await server.stop();
+  }
+});
+
+test("a late visitor gets the whole programme once, but the live poll only carries recent speech", async () => {
+  const source = controllableSource();
+  const now = Date.now();
+  const start = now - 90 * 60_000;
+  const at = (time: number) => new Date(time).toISOString();
+  const opening = { at: at(start), text: "Welcome to the programme." };
+  const middle = Array.from({ length: 500 }, (_, i) => ({ at: at(start + (i + 1) * 6000), text: "Speech " + i }));
+  const latest = { at: at(now - 3000), text: "The latest report." };
+  const ready = Promise.withResolvers<void>();
+  const server = startCommentServer({
+    source, html: new Response("ok"), port: 0, roomStore: null,
+    schedule: async () => [{
+      title: "Evening", date: "2027-01-01", type: "Live", presenters: [], description: "",
+      start: new Date(start), end: new Date(now + 60_000),
+      image: null, showSectionId: null, presenterSectionIds: [],
+    }],
+    captions: (async function* () {
+      yield { at: at(start - 1), text: "Last programme." };
+      yield opening;
+      yield* middle;
+      yield middle.at(-1)!;
+      yield latest;
+      ready.resolve();
+    })(),
+  });
+  try {
+    await ready.promise;
+    const get = async (path: string) => (await fetch(new URL(path, server.url))).json();
+    expect(await get("/api/captions")).toEqual({ programmeStart: start, captions: [opening, ...middle, latest] });
+    expect((await get("/api/health")).captions).toEqual([latest]);
   } finally {
     source.end();
     await server.stop();

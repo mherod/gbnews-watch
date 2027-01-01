@@ -74,6 +74,8 @@ export interface Trend {
     related?: string[];
     baseScore: number;
   };
+  /** Viewer terms folded into a longer label, even after the live boost fades. */
+  captionAliases?: string[];
   /** Distinct voices (authors) behind this trend; <2 means single-voice filler. */
   authors?: number;
   /** Filler shown only to keep the row populated when little is trending; the UI mutes it. */
@@ -388,7 +390,7 @@ function indexCaptions(words: string[], lines: readonly CaptionLine[], purpose: 
   for (const line of lines) {
     const prev = cues.at(-1);
     const at = Date.parse(line.at);
-    if (programme && at < programme.start) continue;
+    if (programme && !(at >= programme.start && at < programme.end)) continue;
     const text = stripNonProse(line.text, " … ").trim();
     const key = text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
     const gap = prev && at - prev.at > 6_000;
@@ -460,17 +462,102 @@ type TrendCaption = NonNullable<Trend["caption"]>;
 // Prefer the primary term when two parts of a merged trend share a cue.
 const captionTopics = (caption: TrendCaption) => [...(caption.related ?? []), caption.topic];
 
-/** Scan the history once for the whole row. Each count is the length of the
- * same list the reader can browse, independent of scores and comment counts. */
+function searchCaptions(words: string[], lines: readonly CaptionLine[], programme?: ProgrammeHints) {
+  const lookup = indexCaptions(words, lines, "history", programme);
+  const result = new Map<string, CaptionMention[]>();
+  for (const word of words) {
+    const found = lookup(word);
+    if (!found) continue;
+    const { hits, body } = found;
+    // Counting only needs the time. Cut the quote when someone reads it.
+    result.set(word, hits.map(hit => ({
+      at: hit.at, get excerpt() { return captionExcerpt(body, hit); },
+    })));
+  }
+  return result;
+}
+
+/** Reuse completed stretches when the live feed appends a line. Keep enough
+ * speech on both sides for a wrapped phrase, replay detection and a full
+ * excerpt. Only the block containing the final word owns the mention. */
+export function createCaptionSearch(): typeof searchCaptions {
+  const blockSize = 192;
+  const blocks: { lines: CaptionLine[]; matches: ReturnType<typeof searchCaptions> }[] = [];
+  let previousWords = "";
+  let previousProgramme: ProgrammeHints;
+  return (words, lines, programme) => {
+    const key = [...words].sort().join("\n");
+    if (key !== previousWords || programme !== previousProgramme) blocks.length = 0;
+    previousWords = key;
+    previousProgramme = programme;
+    blocks.length = Math.ceil(lines.length / blockSize);
+    const result = new Map<string, CaptionMention[]>();
+    for (let i = 0; i < blocks.length; i++) {
+      const start = i * blockSize;
+      const end = Math.min(start + blockSize, lines.length);
+      // A guide alias can span five words. Allow for unusually short cues.
+      let from = Math.max(0, start - 5), to = Math.min(lines.length, end + 5);
+      for (let n = 0; from && n <= CAPTION_SIDE_LIMIT;) n += lines[--from]!.text.length;
+      for (let n = 0; to < lines.length && n <= CAPTION_SIDE_LIMIT;) n += lines[to++]!.text.length;
+      const cached = blocks[i];
+      if (!cached || cached.lines.length !== to - from || !cached.lines.every((l, j) => l === lines[from + j])) {
+        const slice = lines.slice(from, to);
+        blocks[i] = { lines: slice, matches: searchCaptions(words, slice, programme) };
+      }
+      const first = Date.parse(lines[start]!.at), last = Date.parse(lines[end - 1]!.at);
+      for (const [word, mentions] of blocks[i]!.matches) {
+        const matches = result.get(word) ?? [];
+        for (const m of mentions) if (m.at >= first && m.at <= last) matches.push(m);
+        result.set(word, matches);
+      }
+    }
+    return result;
+  };
+}
+
+type CaptionTrend = Pick<Trend, "word" | "caption" | "captionAliases" | "weak" | "authors">;
+
+/** A programme can corroborate a viewer topic long after its two-minute
+ * ranking boost expired. Without a listing, only extend confirmed live hits. */
 export function captionMentionsByTrend(
-  trends: readonly Pick<Trend, "word" | "caption">[], history: readonly CaptionLine[], programme?: ProgrammeHints,
+  trends: readonly CaptionTrend[], history: readonly CaptionLine[], programme?: ProgrammeHints,
+  search = searchCaptions,
 ) {
   const result = new Map<string, CaptionMention[]>();
-  const words = trends.flatMap(t => t.caption ? captionTopics(t.caption) : []);
+  const candidates = trends.map(({ word, caption, captionAliases, weak, authors }) => {
+    if (caption && programme && (caption.at < programme.start || caption.at >= programme.end)) caption = undefined;
+    const topics = new Set<string>();
+    const confirmed = caption ? captionTopics(caption) : [];
+    if (programme && !weak && (authors ?? 2) >= 2) {
+      for (const alias of captionAliases ?? []) topics.add(alias);
+      topics.add(word);
+    }
+    for (const topic of confirmed) topics.add(topic);
+    return { word, caption, confirmed, topics: [...topics] };
+  });
+  const words = [...new Set(candidates.flatMap(c => c.topics))];
   if (!words.length) return result;
-  const lookup = indexCaptions(words, history, "history", programme);
-  for (const { word, caption } of trends) {
-    if (caption) result.set(word, collectMentions(caption, lookup));
+  const matches = search(words, history, programme);
+  for (const { word, caption, confirmed, topics } of candidates) {
+    const mentions = new Map<number, CaptionMention>();
+    // Memory can expand "energy" to "energy bills". Prefer the actual
+    // phrase over its parts. The entity index already groups true aliases.
+    const direct = programme && matches.get(word)?.length;
+    for (const topic of direct ? [word] : topics) {
+      const hits = matches.get(topic);
+      if (!hits?.length) continue;
+      // Require a second cue for an ordinary word, just as ranking does.
+      if (hits.length < 2 && !confirmed.includes(topic) && !topic.includes(" ")
+          && !entityPattern(topic) && !programme?.cues.has(topic)) continue;
+      for (const hit of hits) mentions.set(hit.at, hit);
+    }
+    // A live match is useful while the archive loads. Once the cue is in
+    // the transcript, respect its corrected time and any deduplication.
+    if (caption && (!direct || caption.topic === word) && !mentions.has(caption.at)
+        && !history.some(line => Math.abs(Date.parse(line.at) - caption.at) < 1000)) {
+      mentions.set(caption.at, { at: caption.at, excerpt: caption.excerpt });
+    }
+    if (mentions.size) result.set(word, [...mentions.values()].sort((a, b) => a.at - b.at));
   }
   return result;
 }
@@ -478,23 +565,8 @@ export function captionMentionsByTrend(
 export function captionMentions(
   caption: TrendCaption, history: readonly CaptionLine[], programme?: ProgrammeHints,
 ): CaptionMention[] {
-  return collectMentions(caption, indexCaptions(captionTopics(caption), history, "history", programme));
-}
-
-function collectMentions(caption: TrendCaption, lookup: ReturnType<typeof indexCaptions>) {
-  const mentions = new Map<number, CaptionMention>();
-  // Always include the confirmed live match, even if the history is offline.
-  mentions.set(caption.at, { at: caption.at, excerpt: caption.excerpt });
-  for (const word of captionTopics(caption)) {
-    const found = lookup(word);
-    if (!found) continue;
-    const { hits, body } = found;
-    for (const hit of hits) {
-      // Counting only needs the time. Cut the quote when someone reads it.
-      mentions.set(hit.at, { at: hit.at, get excerpt() { return captionExcerpt(body, hit); } });
-    }
-  }
-  return [...mentions.values()].sort((a, b) => a.at - b.at);
+  const word = caption.topic;
+  return captionMentionsByTrend([{ word, caption }], history, programme).get(word) ?? [];
 }
 
 /**
