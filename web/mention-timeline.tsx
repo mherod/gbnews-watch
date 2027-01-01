@@ -1,4 +1,4 @@
-import type { CSSProperties, Ref } from "react";
+import { useRef, type CSSProperties } from "react";
 import type { CaptionMention } from "../src/trending";
 import type { CaptionWindow } from "../src/wire";
 import { ukClock, ukTime } from "./broadcast";
@@ -11,13 +11,15 @@ interface Props {
   coverageStart?: number;
   mentions: readonly CaptionMention[];
   index: number;
-  control: Ref<HTMLInputElement>;
-  onSelect: (index: number) => void;
+  replaying: boolean;
+  onSelect: (index: number, listen?: boolean) => void;
+  onPlay?: (index: number) => void;
 }
 
 /** One time-based scrubber for the whole strip, so closely spaced ticks
  * don't become tiny adjacent buttons or dozens of separate tab stops. */
-export function MentionTimeline({ word, programme, now, coverageStart, mentions, index, control, onSelect }: Props) {
+export function MentionTimeline({ word, programme, now, coverageStart, mentions, index, replaying, onSelect, onPlay }: Props) {
+  const press = useRef<{ x: number; y: number } | null>(null);
   const plot = mentionTimeline(mentions, programme, now, coverageStart);
   const selected = mentions[index];
   if (!plot || !selected) return null;
@@ -25,7 +27,17 @@ export function MentionTimeline({ word, programme, now, coverageStart, mentions,
   const from = ukTime.format(start), to = ukTime.format(end);
   const label = `On-air timeline for ${word}, ${from} to ${to} UK`;
   const value = `Mention ${index + 1} of ${mentions.length} at ${ukClock.format(selected.at)} UK`;
-  const interactive = mentions.length > 1;
+  const multiple = mentions.length > 1;
+  const interactive = multiple || !!onPlay;
+  const release = (input: HTMLInputElement, x: number, y: number) => {
+    const from = press.current;
+    press.current = null;
+    // Dragging browses silently. If already playing, change clips once at the end.
+    if (!from || (!replaying && Math.hypot(x - from.x, y - from.y) >= 10)) return;
+    const rect = input.getBoundingClientRect();
+    const at = start + (x - rect.left) / rect.width * (end - start);
+    onPlay?.(nearestMentionIndex(mentions, at));
+  };
   const live = `${plot.live}%`;
   return (
     <div className="mention-timeline" role={interactive ? undefined : "img"}
@@ -47,16 +59,45 @@ export function MentionTimeline({ word, programme, now, coverageStart, mentions,
         <span className="mention-timeline__now">Now</span>
         <span>{to}</span>
       </div>
-      {interactive && (
-        <input ref={control} type="range" min={0} max={end - start} step={1} value={selected.at - start}
+      {!multiple && onPlay && (
+        <button type="button" aria-label={`Play ${label}. ${value}`} onClick={() => onPlay(index)} />
+      )}
+      {multiple && (
+        <input type="range" min={0} max={end - start} step={1} value={selected.at - start}
           aria-label={label} aria-valuetext={value}
-          onChange={event => onSelect(nearestMentionIndex(mentions, start + event.currentTarget.valueAsNumber))}
+          aria-keyshortcuts={onPlay ? "Enter Space" : undefined}
+          aria-description={onPlay ? "Tap to play a mention, or select with the arrow keys and press Enter." : undefined}
+          title={onPlay ? "Play the nearest mention" : undefined}
+          onChange={event => onSelect(nearestMentionIndex(mentions, start + event.currentTarget.valueAsNumber), false)}
+          onTouchStart={event => {
+            const first = event.touches[0];
+            press.current = event.touches.length === 1 && first ? { x: first.clientX, y: first.clientY } : null;
+          }}
+          onTouchCancel={() => { press.current = null; }}
+          onTouchEnd={event => {
+            // A native range may consume the tap without dispatching a click.
+            const to = event.changedTouches[0];
+            if (to && !event.touches.length) release(event.currentTarget, to.clientX, to.clientY);
+          }}
+          onPointerDown={event => {
+            if (event.pointerType !== "touch") press.current = { x: event.clientX, y: event.clientY };
+          }}
+          onPointerUp={event => {
+            if (event.pointerType !== "touch" && event.button === 0) release(event.currentTarget, event.clientX, event.clientY);
+          }}
+          onClick={event => { if (!event.detail) onPlay?.(index); }}
           onKeyDown={event => {
-            // Native time steps would only move a millisecond. Left and right
-            // are already handled by the preview, even on its other buttons.
-            if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+            if (onPlay && (event.key === "Enter" || event.key === " ")) {
+              event.preventDefault();
+              if (!event.repeat) onPlay(index);
+              return;
+            }
+            // Left and right are also available on the preview's other buttons.
+            const target = { ArrowUp: index + 1, ArrowDown: index - 1, Home: 0, End: mentions.length - 1,
+              PageUp: Math.min(mentions.length - 1, index + 5), PageDown: Math.max(0, index - 5) };
+            if (!Object.hasOwn(target, event.key)) return;
             event.preventDefault();
-            onSelect(index + (event.key === "ArrowUp" ? 1 : -1));
+            onSelect(target[event.key as keyof typeof target]);
           }} />
       )}
     </div>

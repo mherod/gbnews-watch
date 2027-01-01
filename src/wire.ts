@@ -24,6 +24,13 @@ export interface CaptionWindow {
   end: number;
 }
 
+/** The programme's own rewindable broadcast may start before its listed time. */
+export interface ProgrammeStream {
+  videoId: string;
+  startedAt: number;
+  programmeStart: number;
+}
+
 /** A snapshot, a delayed /api/captions response and live updates can overlap.
  * Keep one line per broadcast time, in air order, preferring the newer feed. */
 export function mergeCaptionHistory(

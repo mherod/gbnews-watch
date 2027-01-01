@@ -15,7 +15,7 @@ import type { createReplyReader, StreamEvent, StreamedComment } from "./stream";
 import { computeTrends } from "./trending";
 import { programmeHints } from "./programme-hints";
 import { registerPresenterEntities } from "./entities";
-import { CAPTION_BUFFER, recentCaptions, type CaptionLine, type ServerMessage, type Stats, type WireComment } from "./wire";
+import { CAPTION_BUFFER, recentCaptions, type CaptionLine, type ProgrammeStream, type ServerMessage, type Stats, type WireComment } from "./wire";
 
 const TOPIC = "comments";
 
@@ -159,6 +159,7 @@ export interface CommentServerOptions {
   captions?: AsyncIterable<CaptionLine>;
   /** Only the source of the live relay may publish programme checkpoints. */
   captionStorage?: CaptionStorage;
+  programmeStream?: (programme: Programme) => Promise<ProgrammeStream | null>;
   /** Retire this producer without closing Bun's shared hot-reload listener. */
   signal?: AbortSignal;
   /** A reader scoped to this channel, separate from live posts. */
@@ -279,7 +280,10 @@ export function startCommentServer(options: CommentServerOptions): CommentServer
 
   const recent: WireComment[] = [];
   const spoken: CaptionLine[] = [];
-  const history = createCaptionHistory({ schedule, ...options.captionStorage });
+  const history = createCaptionHistory({
+    schedule, ...options.captionStorage,
+    onProgramme: slot => { void options.programmeStream?.(slot); },
+  });
   /**
    * When each comment was *posted*, not when we saw it — the startup backfill
    * arrives at once but spans the preceding minutes, and stamping it with the
@@ -383,6 +387,11 @@ export function startCommentServer(options: CommentServerOptions): CommentServer
         }),
       "/api/captions": async () =>
         Response.json(await history.read(spoken), { headers: { "Cache-Control": "no-store" } }),
+      "/api/programme-stream": async () => {
+        const onAir = onAirAt(await schedule());
+        const stream = onAir && await options.programmeStream?.(onAir);
+        return Response.json(stream ?? null, { headers: { "Cache-Control": "no-store" } });
+      },
       "/api/threads/:id": {
         GET: async request => {
           const thread = request.params.id;

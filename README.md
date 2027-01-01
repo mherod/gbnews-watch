@@ -30,6 +30,7 @@ someone hits send.
 | `/` | the live feed UI |
 | `/ws` | websocket — a snapshot on connect, then one message per comment or subtitle line |
 | `/api/captions` | available subtitles for the current programme, with broadcast times and the programme start in epoch milliseconds |
+| `/api/programme-stream` | the current programme's YouTube video ID, actual stream start and scheduled start in epoch milliseconds, or `null` |
 | `/api/health` | buffered comments, recent subtitles, comments/min, upstream state, connected tabs |
 | `/api/schedule` | the broadcast grid, plus the programme on air right now |
 | `/api/threads/:id?from=<cursor>` | a page of visible replies to a comment, plus an optional cursor for the next page |
@@ -40,11 +41,11 @@ someone hits send.
 
 - **On air** shows the current and next programmes in UK time. Select the
   times to open the guide that supplied them.
-- **Listen live** plays GB News Radio in the page. Your browser connects
-  directly to the station only when you press Listen. Stop disconnects
-  the stream, and listening again takes you straight back to live radio.
-  Pausing the conversation and browsing past quotes leave the radio playing.
-  The radio stream and TV captions can arrive at different times.
+- **Listen live** opens the official GB News programme in a small YouTube
+  player. Choose **Radio only** to switch to GB News Radio on TuneIn.
+  If the programme is unavailable or the player fails, the page tries
+  TuneIn automatically. Players load only when you ask to listen. Stop
+  disconnects the stream. Browsing quotes leaves live playback running.
 - **Subtitles** show what is being said on air, a few seconds behind the
   broadcast. YouTube's speech recognition writes them, misheard names
   included. The bar appears once there is something to show.
@@ -59,8 +60,9 @@ someone hits send.
   include a neighbouring sentence when the phrase starts or ends a thought.
   It opens on the newest mention. The timeline spans the scheduled show.
   Each tick marks a mention, the ring marks the selected quote and the
-  dashed line shows the time still to air. Tap or drag along the line to
-  jump to the nearest mention. For mentions close together, use **Earlier**
+  dashed line shows the time still to air. **Tap the timeline** to play the
+  nearest mention. Drag to browse silently, then choose **Play clip** or
+  press Enter on the timeline. For mentions close together, use **Earlier**
   and **Later**, the left and right arrow keys, or swipe across the quote.
   Swipe right to go back and left to go forward. New captions leave the
   selected quote in place. You can browse back to the opening even if
@@ -72,6 +74,12 @@ someone hits send.
   Tap the icon again, tap outside the preview or press Escape to dismiss it.
   Select the topic name, its comment count or an emoji to filter the conversation.
   The URL keeps the selection so you can share a filtered view.
+- **Replay** starts about nine seconds before the caption and ends twelve
+  seconds afterwards. Caption timing can vary. If you were listening live,
+  the page returns to that source when the clip ends or you dismiss the
+  quote. You can also go live straight away or stop playback. When the
+  programme lacks rewind or a quote predates the stream, you can still read
+  the quote. TuneIn only carries live audio.
 - **Conversation** orders threads by the newest live reply. Each thread shows
   the original and a recent reply, or the replies that match the filter.
   Expand it to read older replies in order. Select a quoted reply to find its
@@ -212,6 +220,12 @@ seconds of speech. Each Vercel instance with a tab open reads the latest
 once a minute or every 30 new lines, whichever comes first. The shared
 store expires that snapshot at the end of the programme.
 
+The same server checks the official channel for a live programme that matches
+the guide and allows both embedding and rewind. It shares the video ID and
+start times until the programme ends. The browser uses the actual broadcast
+start to turn each caption time into a position in the embedded player.
+The server never records or relays audio or video.
+
 If you would rather have the shared-upstream model and flat pricing, this same
 server runs unchanged on any host that keeps a process alive — `bun run start`
 behind a reverse proxy is the whole deployment.
@@ -225,6 +239,8 @@ behind a reverse proxy is the whole deployment.
 | `src/stream.ts` | merges both sources into one de-duplicated stream |
 | `src/captions.ts` | live subtitles — finding, following and sharing them |
 | `src/caption-history.ts` | programme transcript, storage and recovery for late arrivals |
+| `src/programme-stream.ts` | matches the on-air programme to a rewindable broadcast |
+| `web/playback.tsx`, `web/replay.ts` | live and replay controls, caption timing and radio fallback |
 | `src/thread-context.ts` | bounded cache of public original comments and immediate parents |
 | `src/schedule.ts`, `src/tv-listings.ts`, `src/airtime.ts` | TV listings, channel metadata and programme boundaries |
 | `src/programme-hints.ts` | temporary aliases and vocabulary for the current programme |

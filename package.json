@@ -13,6 +13,7 @@
     "@types/bun": "latest",
     "@types/d3-scale": "^4.0.9",
     "@types/d3-selection": "^3.0.11",
+    "@types/youtube": "^0.3.0",
     "playwright": "^1.62.1"
   },
   "peerDependencies": {

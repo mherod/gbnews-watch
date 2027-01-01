@@ -65,6 +65,7 @@ test("a hot reload retires the old producer without closing the listener", async
     source.emit({ type: "comment", comment: comment() });
     await firstTick.promise;
     expect(ticks).toBeGreaterThan(0);
+    expect(await (await fetch(new URL("/api/programme-stream", server.url))).json()).toBeNull();
     session.abort();
     const retiredAt = ticks;
     source.emit({ type: "comment", comment: comment() });
@@ -178,9 +179,12 @@ test("a late visitor gets the whole programme once, but the live poll only carri
   const opening = { at: at(start), text: "Welcome to the programme." };
   const middle = Array.from({ length: 500 }, (_, i) => ({ at: at(start + (i + 1) * 6000), text: "Speech " + i }));
   const latest = { at: at(now - 3000), text: "The latest report." };
+  const stream = { videoId: "LiveTalk_01", startedAt: start - 10_000, programmeStart: start };
+  const requested: number[] = [];
   const ready = Promise.withResolvers<void>();
   const server = startCommentServer({
     source, html: new Response("ok"), port: 0, roomStore: null,
+    programmeStream: async slot => { requested.push(+slot.start); return stream; },
     schedule: async () => [{
       title: "Evening", date: "2027-01-01", type: "Live", presenters: [], description: "",
       start: new Date(start), end: new Date(now + 60_000),
@@ -199,6 +203,8 @@ test("a late visitor gets the whole programme once, but the live poll only carri
     await ready.promise;
     const get = async (path: string) => (await fetch(new URL(path, server.url))).json();
     expect(await get("/api/captions")).toEqual({ programmeStart: start, captions: [opening, ...middle, latest] });
+    expect(requested).toContain(start);
+    expect(await get("/api/programme-stream")).toEqual(stream);
     expect((await get("/api/health")).captions).toEqual([latest]);
   } finally {
     source.end();

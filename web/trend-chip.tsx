@@ -8,6 +8,7 @@ import type { CaptionMention, Trend } from "../src/trending";
 import { ukClock, ukTime } from "./broadcast";
 import { Icon } from "./icon";
 import { MentionTimeline } from "./mention-timeline";
+import { ReplayPlayer, usePlayback } from "./playback";
 import { mentionIndex, swipeStep, type PreviewAction } from "./trend-preview";
 
 interface Props {
@@ -35,13 +36,16 @@ export function TrendChip({
   const shown = mentions[index] ?? caption;
   const excerpt = useMemo(() => shown?.excerpt, [shown]);
   const multiple = open && mentions.length > 1;
+  const { request, source: stream, play, finish, stop } = usePlayback();
+  const hasReplay = open && programme && stream && caption && caption.at >= stream.startedAt;
+  const canReplay = !!(hasReplay && shown && shown.at >= stream.startedAt);
+  const replaying = open && request?.kind === "replay" && request.clip.word === word;
+  const wasReplaying = useRef(false);
+  const interactive = multiple || canReplay;
   const id = useId();
   const icon = useRef<HTMLButtonElement>(null);
   const filter = useRef<HTMLButtonElement>(null);
   const tip = useRef<HTMLDivElement>(null);
-  const timeline = useRef<HTMLInputElement>(null);
-  const earlier = useRef<HTMLButtonElement>(null);
-  const later = useRef<HTMLButtonElement>(null);
   const start = useRef<Touch | undefined>(undefined);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const preview = useCallback((type: Exclude<PreviewAction["type"], "select">) => {
@@ -49,23 +53,27 @@ export function TrendChip({
     dispatchPreview({ type, word });
   }, [word, dispatchPreview]);
   const hide = useCallback(() => preview("dismiss"), [preview]);
-  const select = (position: number) => {
+  const select = (position: number, listen = replaying && !request.failed) => {
     const next = mentions[position];
-    if (next) dispatchPreview({ type: "select", word, at: next.at });
+    if (!next) return;
+    dispatchPreview({ type: "select", word, at: next.at });
+    if (listen && stream && next.at >= stream.startedAt) play(word, next.at);
+    else if (listen && replaying) stop();
   };
   const keys = (event: ReactKeyboardEvent) => {
-    if (!multiple || event.altKey || event.ctrlKey || event.metaKey) return;
-    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+    if (!interactive || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (multiple && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
       event.preventDefault();
       select(index + (event.key === "ArrowLeft" ? -1 : 1));
     }
     // The portal sits at the end of the document. Tab through its controls
     // between the subtitle icon and the comment filter, in both directions.
     if (event.key !== "Tab") return;
-    const order = [icon, timeline, earlier, later, filter].filter(ref => ref.current);
-    const from = order.findIndex(ref => ref.current === event.target);
+    const controls = tip.current?.querySelectorAll<HTMLElement>("input, button, iframe") ?? [];
+    const order = [icon.current, ...controls, filter.current];
+    const from = order.findIndex(element => element === event.target);
     if (from < 0) return;
-    const next = order[from + (event.shiftKey ? -1 : 1)]?.current;
+    const next = order[from + (event.shiftKey ? -1 : 1)];
     if (next) {
       event.preventDefault();
       next.focus({ preventScroll: true });
@@ -78,6 +86,14 @@ export function TrendChip({
     timer.current = setTimeout(() => preview("leave"), 140);
   };
   useEffect(() => hide, [hide]);
+  useEffect(() => {
+    if (open) return () => finish(word);
+  }, [open, word, finish]);
+  useLayoutEffect(() => {
+    // A returning live player needs the space occupied by the quote on phones.
+    if (wasReplaying.current && request?.kind === "live") hide();
+    wasReplaying.current = replaying;
+  }, [hide, replaying, request?.kind]);
 
   // The chip rail clips its children. Position the preview outside the rail
   // and keep its pointer aligned when the list reorders or scrolls.
@@ -89,14 +105,17 @@ export function TrendChip({
       const rect = anchor.getBoundingClientRect();
       const centre = rect.left + rect.width / 2;
       // Leave room for the pointer, the viewport margin and the two borders.
-      const space = Math.max(rect.top, window.innerHeight - rect.bottom);
+      const space = replaying ? window.innerHeight : Math.max(rect.top, window.innerHeight - rect.bottom);
       box.style.setProperty("--available-height", `${space - 26}px`);
       const { width, height } = box.getBoundingClientRect();
       const left = Math.max(12, Math.min(centre - width / 2, window.innerWidth - width - 12));
       // Keep the controls against the icon as the quote changes height.
       const below = window.innerHeight - rect.bottom > rect.top;
       box.style.left = `${left}px`;
-      box.style.top = `${below ? rect.bottom + 12 : rect.top - height - 12}px`;
+      const target = below ? rect.bottom + 12 : rect.top - height - 12;
+      const top = Math.max(12, Math.min(target, window.innerHeight - height - 12));
+      box.style.top = `${top}px`;
+      box.toggleAttribute("data-floating", top !== target);
       box.style.setProperty("--pointer", `${Math.max(16, Math.min(width - 16, centre - left))}px`);
       box.dataset.side = below ? "below" : "above";
     };
@@ -108,6 +127,7 @@ export function TrendChip({
     // Taps on non-focusable content don't reliably blur a button on iOS.
     const outside = (event: Event) => {
       const target = event.target as Node;
+      if (replaying && target instanceof Element && target.closest(".listen")) return;
       if (!anchor.parentElement?.contains(target) && !box.contains(target)) hide();
     };
     position();
@@ -131,7 +151,7 @@ export function TrendChip({
       window.removeEventListener("resize", position);
       window.removeEventListener("scroll", position, true);
     };
-  }, [open, caption?.at, hide]);
+  }, [open, caption?.at, hide, replaying]);
 
   // A short landscape viewport may only fit part of a long quote.
   useLayoutEffect(() => {
@@ -142,12 +162,13 @@ export function TrendChip({
     content.scrollTop = 0;
     const bounds = content.getBoundingClientRect(), match = mark.getBoundingClientRect();
     if (match.bottom > bounds.bottom) content.scrollTop = match.top - bounds.top - bounds.height / 2;
-  }, [open, shown?.at, multiple]);
+  }, [open, shown?.at, multiple, replaying]);
 
   const guide = hint && [hint, programmeTitle].filter(Boolean).join(" · ");
   const from = coverageStart !== undefined ? ukTime.format(coverageStart) : undefined;
   const scope = from ? ` since ${from} UK` : programmeTitle ? " this programme" : "";
-  const captionLabel = from ? `Captions from ${from}` : programmeTitle ? "This programme" : "Live captions";
+  const captionLabel = from ? `Captions from ${from}`
+    : !programmeTitle ? "Live captions" : stream !== undefined && !canReplay ? "Captions only" : "This programme";
   const source = [
     caption && (!matched || matched.toLowerCase() === word.toLowerCase()
       ? `In live captions at ${ukTime.format(caption.at)}`
@@ -190,9 +211,11 @@ export function TrendChip({
         </button>
       </span>
       {shown && excerpt && createPortal(
-        <div className="caption-tip" ref={tip} role={multiple ? "group" : "tooltip"} id={id} hidden={!open}
-          aria-label={multiple ? `On-air mentions of ${word}` : undefined} onKeyDown={keys}
+        <div className="caption-tip" ref={tip} role={interactive ? "group" : "tooltip"} id={id} hidden={!open}
+          data-replay={replaying || undefined}
+          aria-label={interactive ? `On-air mentions of ${word}` : undefined} onKeyDown={keys}
           onPointerEnter={() => clearTimeout(timer.current)} onPointerLeave={leave}>
+          {replaying && <ReplayPlayer word={word} />}
           <div className="caption-tip__content" id={id + "-quote"} aria-live={multiple ? "polite" : "off"} aria-atomic="true"
             onTouchStart={e => { start.current = e.touches.length === 1 ? e.touches[0] : undefined; }}
             onTouchCancel={() => { start.current = undefined; }}
@@ -205,7 +228,16 @@ export function TrendChip({
               }
             }}>
             <div className="caption-tip__source">
-              <Icon name="captions" size={16} /><span aria-hidden="true">{captionLabel}</span>
+              {canReplay && !replaying ? (
+                <button type="button" className="caption-tip__play" onClick={event => {
+                  if (!event.detail) tip.current?.querySelector<HTMLElement>(".mention-timeline :is(input, button)")?.focus({ preventScroll: true });
+                  select(index, true);
+                }}
+                  aria-label={`Play clip of ${word} at ${ukClock.format(shown.at)} UK`}>
+                  <Icon name="play" size={13} /> Play clip
+                </button>
+              ) : <Icon name="captions" size={16} />}
+              <span aria-hidden="true">{captionLabel}</span>
               {multiple && <span className="sr-only">Mention {index + 1} of {mentions.length} at </span>}
               <time dateTime={new Date(shown.at).toISOString()}>{ukClock.format(shown.at)} UK</time>
             </div>
@@ -214,15 +246,16 @@ export function TrendChip({
           </div>
           {open && programme && (
             <MentionTimeline word={word} programme={programme} now={now} coverageStart={coverageStart}
-              mentions={mentions} index={index} control={timeline} onSelect={select} />
+              mentions={mentions} index={index} onSelect={select} replaying={replaying}
+              onPlay={hasReplay ? i => select(i, true) : undefined} />
           )}
           {multiple && (
             <div className="caption-tip__steps">
-              <button ref={earlier} aria-label="Earlier mention" aria-disabled={index === 0} onClick={() => select(index - 1)}>
+              <button aria-label="Earlier mention" aria-disabled={index === 0} onClick={() => select(index - 1)}>
                 <Icon name="arrow" size={16} /> Earlier
               </button>
               <span aria-hidden="true">{index + 1} of {mentions.length}</span>
-              <button ref={later} aria-label="Later mention" aria-disabled={index === mentions.length - 1} onClick={() => select(index + 1)}>
+              <button aria-label="Later mention" aria-disabled={index === mentions.length - 1} onClick={() => select(index + 1)}>
                 Later <Icon name="arrow" size={16} />
               </button>
             </div>

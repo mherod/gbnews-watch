@@ -1,4 +1,5 @@
 import { decodeEntities } from "./corpus";
+import { createProgrammeStream } from "./programme-stream";
 import { resolveSnapshotStore, type RoomStore } from "./room-store";
 import { sleep } from "./stream";
 import type { CaptionLine } from "./wire";
@@ -237,9 +238,13 @@ export function captionFeed(dev: boolean, signal?: AbortSignal) {
     storeFor: (start: number) =>
       resolveSnapshotStore(dev, `gbnews-watch:programme-captions:v1:${start}`, ".programme-captions.json"),
   };
+  const programmeStream = createProgrammeStream({
+    continuousId: VIDEO_ID, readOnly: captionStorage.readOnly, signal,
+    store: resolveSnapshotStore(false, "gbnews-watch:programme-stream:v1", ""),
+  });
   if (captionStorage.readOnly) {
-    return { captionStorage, captions: store ? readSharedCaptions(store, { signal }) : undefined };
+    return { captionStorage, programmeStream, captions: store ? readSharedCaptions(store, { signal }) : undefined };
   }
   const lines = followCaptions({ signal });
-  return { captionStorage, captions: store ? shareCaptions(lines, store) : lines };
+  return { captionStorage, programmeStream, captions: store ? shareCaptions(lines, store) : lines };
 }

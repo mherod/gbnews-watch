@@ -37,6 +37,7 @@ import { groupThreads, matchesFilter, relatedTopics, threadMatches, topicIndex, 
 import { Constellation } from "./constellation";
 import { Icon } from "./icon";
 import { Masthead, OnAir, ukTime } from "./broadcast";
+import { PlaybackProvider } from "./playback";
 import { useReadingFeed } from "./use-reading-feed";
 
 /** How often the shared server-side memory is re-fetched. */
@@ -733,7 +734,7 @@ function App() {
     : !online ? "Connecting" : hold ? "Paused" : "Live";
   const control = hold?.manual ? "Resume" : hold ? "Back to live" : "Pause";
   return (
-    <>
+    <PlaybackProvider programme={programme}>
       <Masthead now={now} />
       <main className="reader" ref={reader}>
         <div className="wrap">
@@ -822,7 +823,7 @@ function App() {
           </div>
         </div>
       </main>
-    </>
+    </PlaybackProvider>
   );
 }
 
