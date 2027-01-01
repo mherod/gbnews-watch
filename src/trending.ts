@@ -456,22 +456,42 @@ function captionEvidence(real: Trend[], lines: readonly CaptionLine[], now: numb
   };
 }
 
-/** Browse only a topic the live detector has already corroborated. This index
- * runs for the open preview alone and never feeds scores or comment counts. */
-export function captionMentions(
-  caption: NonNullable<Trend["caption"]>, history: readonly CaptionLine[], programme?: ProgrammeHints,
-): CaptionMention[] {
-  // Prefer the primary term when two parts of a merged trend share a cue.
-  const words = [...(caption.related ?? []), caption.topic];
+type TrendCaption = NonNullable<Trend["caption"]>;
+// Prefer the primary term when two parts of a merged trend share a cue.
+const captionTopics = (caption: TrendCaption) => [...(caption.related ?? []), caption.topic];
+
+/** Scan the history once for the whole row. Each count is the length of the
+ * same list the reader can browse, independent of scores and comment counts. */
+export function captionMentionsByTrend(
+  trends: readonly Pick<Trend, "word" | "caption">[], history: readonly CaptionLine[], programme?: ProgrammeHints,
+) {
+  const result = new Map<string, CaptionMention[]>();
+  const words = trends.flatMap(t => t.caption ? captionTopics(t.caption) : []);
+  if (!words.length) return result;
   const lookup = indexCaptions(words, history, "history", programme);
+  for (const { word, caption } of trends) {
+    if (caption) result.set(word, collectMentions(caption, lookup));
+  }
+  return result;
+}
+
+export function captionMentions(
+  caption: TrendCaption, history: readonly CaptionLine[], programme?: ProgrammeHints,
+): CaptionMention[] {
+  return collectMentions(caption, indexCaptions(captionTopics(caption), history, "history", programme));
+}
+
+function collectMentions(caption: TrendCaption, lookup: ReturnType<typeof indexCaptions>) {
   const mentions = new Map<number, CaptionMention>();
-  // A preview can open before the history request finishes, or while offline.
+  // Always include the confirmed live match, even if the history is offline.
   mentions.set(caption.at, { at: caption.at, excerpt: caption.excerpt });
-  for (const word of words) {
+  for (const word of captionTopics(caption)) {
     const found = lookup(word);
     if (!found) continue;
-    for (const hit of found.hits) {
-      mentions.set(hit.at, { at: hit.at, excerpt: captionExcerpt(found.body, hit) });
+    const { hits, body } = found;
+    for (const hit of hits) {
+      // Counting only needs the time. Cut the quote when someone reads it.
+      mentions.set(hit.at, { at: hit.at, get excerpt() { return captionExcerpt(body, hit); } });
     }
   }
   return [...mentions.values()].sort((a, b) => a.at - b.at);

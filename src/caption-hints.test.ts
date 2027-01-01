@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { programmeHints } from "./programme-hints";
-import { captionMentions, computeTrends, mergeStickyTrends, termRegex, type StickyEntry } from "./trending";
+import { captionMentions, captionMentionsByTrend, computeTrends, mergeStickyTrends, termRegex, type StickyEntry } from "./trending";
 import { CAPTION_BUFFER, mergeCaptionHistory, type CaptionLine } from "./wire";
 
 const now = Date.parse("2027-01-01T17:00:20Z");
@@ -80,6 +80,37 @@ test("browsing includes older aliases and split phrases once per broadcast time,
     { at: now, excerpt: caption.excerpt },
   ]);
   expect(captionMentions(caption, [])).toEqual([{ at: now, excerpt: caption.excerpt }]);
+});
+
+test("each subtitle count matches its browsable times before opening any preview", () => {
+  const live = [cue("Cristo is here.", 40), cue("The EU will vote.", 18), cue("The EU and NHS today.")];
+  const trends = rank(posts("EU", "EU", "NHS", "NHS", "NHS", "Cristo", "Christo", "BBC", "BBC"), ...live);
+  const history = mergeCaptionHistory([
+    cue("BBC News.", 350), cue("Christo is back.", 320), cue("The European", 253),
+    cue("Union agreed.", 250), ...live,
+  ], live, now);
+  const row = captionMentionsByTrend(trends, history);
+  expect(row.get("EU")).toHaveLength(3);
+  expect(row.get("NHS")).toHaveLength(1);
+  expect(row.get("Cristo Foufas")).toHaveLength(2);
+  expect(row.has("BBC")).toBe(false); // Older speech cannot give a trend a new icon.
+  for (const { word, caption } of trends) {
+    if (caption) expect(row.get(word)).toEqual(captionMentions(caption, history));
+  }
+  expect(trends.find(t => t.word === "NHS")?.recent).toBe(3);
+  expect(trends.find(t => t.word === "EU")?.recent).toBe(2);
+});
+
+test("counts include the confirmed match during backfill and track arrivals and expiry", () => {
+  const live = cue("A vote in the EU.");
+  const trends = rank(posts("EU", "EU"), live);
+  const count = (lines: CaptionLine[]) => captionMentionsByTrend(trends, lines).get("EU")?.length;
+  expect(count([])).toBe(1);
+  const history = mergeCaptionHistory([cue("EU plans.", 599), live], [live], now);
+  expect(count(history)).toBe(2);
+  const updated = mergeCaptionHistory(history, [cue("An EU delegate.", -1)], now + 1000);
+  expect(captionMentionsByTrend(trends, updated).get("EU")?.map(m => m.at)).toEqual([now, now + 1000]);
+  expect(count(mergeCaptionHistory(updated, [cue("EU leaders.", -10)], now + 10_000))).toBe(3);
 });
 
 test("the first single-word mention is browsable only once two recent lines corroborate it", () => {

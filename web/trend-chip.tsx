@@ -21,12 +21,13 @@ interface Props {
 }
 
 export function TrendChip({
-  trend, active, open, mentions = [], selectedAt, dispatchPreview, move, programmeTitle, onToggle,
+  trend, active, open, mentions = trend.caption ? [trend.caption] : [], selectedAt, dispatchPreview, move, programmeTitle, onToggle,
 }: Props) {
   const { word, recent, caption, hint } = trend;
-  const index = mentionIndex(mentions, selectedAt);
+  const index = open ? mentionIndex(mentions, selectedAt) : -1;
   const shown = mentions[index] ?? caption;
-  const multiple = mentions.length > 1;
+  const excerpt = shown?.excerpt;
+  const multiple = open && mentions.length > 1;
   const id = useId();
   const icon = useRef<HTMLButtonElement>(null);
   const filter = useRef<HTMLButtonElement>(null);
@@ -155,19 +156,21 @@ export function TrendChip({
         onPointerLeave={open ? leave : undefined}
       >
         {caption && (
-          <button className="trends__caption" ref={icon} aria-label={`Live caption for ${word}`}
+          <button className="trends__caption" ref={icon}
+            aria-label={`Live caption for ${word}, ${mentions.length} on-air ${mentions.length === 1 ? "mention" : "mentions"}`}
             aria-controls={id} aria-expanded={open} aria-describedby={id + "-quote"}
             aria-keyshortcuts={multiple ? "ArrowLeft ArrowRight" : undefined}
             onPointerEnter={e => { if (e.pointerType === "mouse") preview("hover"); }}
             onClick={() => preview("toggle")}>
             <Icon name="captions" size={17} />
+            <span>{mentions.length}</span>
           </button>
         )}
         <button
           ref={filter}
           className={hint ? "trends__chip trends__chip--host" : "trends__chip"}
           aria-pressed={active}
-          aria-label={`${word} ${recent} ${recent === 1 ? "mention" : "mentions"}${source ? ", " + source : ""}`}
+          aria-label={`${word}, ${recent} viewer ${recent === 1 ? "comment" : "comments"}${source ? ", " + source : ""}`}
           title={caption ? undefined : source || (trend.weak ? "One voice so far" : `Filter comments by ${word}`)}
           onClick={() => { hide(); onToggle(word); }}
         >
@@ -175,7 +178,7 @@ export function TrendChip({
           {word} <span>{move ?? recent}</span>
         </button>
       </span>
-      {shown && createPortal(
+      {shown && excerpt && createPortal(
         <div className="caption-tip" ref={tip} role={multiple ? "group" : "tooltip"} id={id} hidden={!open}
           aria-label={multiple ? `On-air mentions of ${word}` : undefined} onKeyDown={keys}
           onPointerEnter={() => clearTimeout(timer.current)} onPointerLeave={leave}>
@@ -192,7 +195,7 @@ export function TrendChip({
               {multiple && <span className="sr-only">Mention {index + 1} of {mentions.length} at </span>}
               <time dateTime={new Date(shown.at).toISOString()}>{ukClock.format(shown.at)} UK</time>
             </div>
-            <p>“{shown.excerpt.before}<mark>{shown.excerpt.match}</mark>{shown.excerpt.after}”</p>
+            <p>“{excerpt.before}<mark>{excerpt.match}</mark>{excerpt.after}”</p>
             {guide && <small aria-hidden="true">{guide}</small>}
           </div>
           {multiple && (

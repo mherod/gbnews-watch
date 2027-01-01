@@ -364,8 +364,7 @@ function Trends({ trends, filter, onToggle, emoji, programmeTitle, programme, ca
   const lastRank = useRef(new Map<string, number>());
   const [moves, setMoves] = useState(new Map<string, string>());
   const [preview, dispatchPreview] = useReducer(trendPreview, null);
-  const current = preview && trends.find(t => t.word === preview.word);
-  const mentions = useCaptionMentions(current?.caption, captions, programme);
+  const mentions = useCaptionMentions(trends, captions, programme);
   const order = trends.map(t => t.word).join("|");
 
   // A rank change gets a small arrow in the count's space. Never push its
@@ -414,7 +413,7 @@ function Trends({ trends, filter, onToggle, emoji, programmeTitle, programme, ca
             {trends.map(t => (
               <TrendChip key={t.word} trend={t} move={moves.get(t.word)} programmeTitle={programmeTitle}
                 open={preview?.word === t.word} dispatchPreview={dispatchPreview}
-                mentions={current === t ? mentions : undefined} selectedAt={preview?.at}
+                mentions={mentions.get(t.word)} selectedAt={preview?.at}
                 active={filter?.toLowerCase() === t.word.toLowerCase()} onToggle={onToggle} />
             ))}
             {emoji.map(e => (
