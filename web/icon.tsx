@@ -11,6 +11,10 @@ const paths = {
   close: "M6 6l12 12M6 18 18 6",
   pause: "M8 5v14M16 5v14",
   play: "M6 4 19 12 6 20Z",
+  headphones: "M3 15v-3a9 9 0 0 1 18 0v3M3 13h3a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM21 13h-3a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2Z",
+  stop: "M6 6h12v12H6Z",
+  loading: "M12 3a9 9 0 1 1-9 9",
+  retry: "M3 11a9 9 0 1 1 2 7M3 5v6h6",
   echo: "M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4m14-1v2a3 3 0 0 1-3 3H3",
   mic: "M9 5a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0ZM5 10v1a7 7 0 0 0 14 0v-1m-7 8v4m-3 0h6",
   trend: "M2 17 9 10l4 4 8-8M15 6h6v6",
@@ -24,7 +28,7 @@ const paths = {
 };
 
 export function Icon({ name, size = 18 }: { name: keyof typeof paths; size?: number }) {
-  const solid = name === "play";
+  const solid = name === "play" || name === "stop";
   return (
     <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill={solid ? "currentColor" : "none"}
       stroke="currentColor" strokeWidth={name === "pause" ? 3.5 : 1.85} strokeLinecap="round" strokeLinejoin="round">

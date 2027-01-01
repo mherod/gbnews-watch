@@ -40,6 +40,11 @@ someone hits send.
 
 - **On air** shows the current and next programmes in UK time. Select the
   times to open the guide that supplied them.
+- **Listen live** plays GB News Radio in the page. Your browser connects
+  directly to the station only when you press Listen. Stop disconnects
+  the stream, and listening again takes you straight back to live radio.
+  Pausing the conversation and browsing past quotes leave the radio playing.
+  The radio stream and TV captions can arrive at different times.
 - **Subtitles** show what is being said on air, a few seconds behind the
   broadcast. YouTube's speech recognition writes them, misheard names
   included. The bar appears once there is something to show.

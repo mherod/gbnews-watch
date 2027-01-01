@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { listings } from "../src/airtime";
 import type { WireProgramme } from "../src/schedule";
 import { Icon } from "./icon";
 import { LondonSkyline } from "./london-skyline";
+import { createRadio, type RadioState } from "./radio";
 
 const zone = "Europe/London";
 const date = new Intl.DateTimeFormat("en-GB", {
@@ -48,6 +49,42 @@ function ThemeButton() {
   );
 }
 
+const radioControls = {
+  idle: { icon: "headphones", text: "Listen", suffix: " live", label: "Listen live to GB News Radio", status: "" },
+  connecting: { icon: "loading", text: "Cancel", suffix: "", label: "Cancel connecting to GB News Radio", status: "Connecting to GB News Radio" },
+  playing: { icon: "stop", text: "Stop", suffix: " radio", label: "Stop GB News Radio", status: "Playing GB News Radio live" },
+  error: { icon: "retry", text: "Retry", suffix: " radio", label: "Retry GB News Radio", status: "Radio unavailable. Press Retry to reconnect." },
+} as const;
+
+function ListenButton() {
+  const audio = useRef<HTMLAudioElement>(null);
+  const radio = useRef<ReturnType<typeof createRadio> | null>(null);
+  const [state, setState] = useState<RadioState>("idle");
+  useEffect(() => {
+    const player = createRadio(audio.current!, setState);
+    radio.current = player;
+    const stop = () => player.stop();
+    window.addEventListener("pagehide", stop);
+    return () => {
+      window.removeEventListener("pagehide", stop);
+      stop();
+      radio.current = null;
+    };
+  }, []);
+  const { icon, text, suffix, label, status } = radioControls[state];
+  return (
+    <>
+      <audio ref={audio} preload="none" />
+      <button className="listen" data-state={state} type="button" aria-label={label}
+        title={state === "error" ? status : label} onClick={() => radio.current?.toggle()}>
+        <Icon name={icon} size={17} />
+        <span>{text}<span className="listen__suffix">{suffix}</span></span>
+      </button>
+      <span className="sr-only" role="status">{status}</span>
+    </>
+  );
+}
+
 export function Masthead({ now }: { now: number }) {
   return (
     <header className="masthead">
@@ -63,7 +100,9 @@ export function Masthead({ now }: { now: number }) {
           <b>{clock.format(now)} UK</b>
         </time>
         <ThemeButton />
-        <a className="watch" href="https://www.gbnews.com/watch/live" target="_blank" rel="noreferrer">
+        <ListenButton />
+        <a className="watch" href="https://www.gbnews.com/watch/live" target="_blank" rel="noreferrer"
+          aria-label="Watch GB News live">
           <Icon name="play" size={15} />
           <span>Watch <span className="station">GB News</span></span>
           <Icon name="external" size={16} />
