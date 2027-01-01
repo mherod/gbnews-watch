@@ -212,6 +212,34 @@ test("a late visitor gets the whole programme once, but the live poll only carri
   }
 });
 
+test("only the producer checks playback without a visitor or captions, and an outage leaves radio available", async () => {
+  const now = Date.now();
+  for (const readOnly of [false, true]) {
+    const source = controllableSource();
+    let checks = 0;
+    const server = startCommentServer({
+      source, html: new Response("ok"), port: 0, roomStore: null, captionStorage: { readOnly },
+      schedule: async () => [{
+        title: "Morning", date: "2027-01-01", type: "Live", presenters: [], description: "",
+        start: new Date(now - 1000), end: new Date(now + 60_000),
+        image: null, showSectionId: null, presenterSectionIds: [],
+      }],
+      programmeStream: async () => { checks++; throw new Error("Unavailable"); },
+    });
+    try {
+      await Promise.resolve();
+      expect(checks).toBe(readOnly ? 0 : 1);
+      const response = await fetch(new URL("/api/programme-stream", server.url));
+      expect(response.headers.get("Cache-Control")).toBe("no-store");
+      expect(await response.json()).toBeNull();
+      expect(checks).toBe(readOnly ? 1 : 2);
+    } finally {
+      source.end();
+      await server.stop();
+    }
+  }
+});
+
 test("new tabs, polling clients and the room share recent speech without counting it as comments", async () => {
   const source = controllableSource();
   const now = Date.now();
@@ -374,17 +402,20 @@ test("/api/schedule serves the grid, computing what's on air per request", async
   });
 
   try {
-    const body = await (await fetch(`http://localhost:${server.port}/api/schedule`)).json();
+    const before = await fetch(`http://localhost:${server.port}/api/schedule`);
+    const body = await before.json();
 
     expect(body.programmes.map((p: { title: string }) => p.title)).toEqual(["Currently Airing", "Up Next"]);
     expect(body.onAir.title).toBe("Currently Airing");
     expect(body.onAir.start).toBe(onNow.start.toISOString()); // wire dates are ISO strings
+    expect(before.headers.get("Cache-Control")).toBe("no-store");
 
     // Same injected grid, only time has moved — across the boundary the
     // route must answer differently.
     await Bun.sleep(700);
-    const after = await (await fetch(`http://localhost:${server.port}/api/schedule`)).json();
-    expect(after.onAir.title).toBe("Up Next");
+    const after = await fetch(`http://localhost:${server.port}/api/schedule`);
+    expect((await after.json()).onAir.title).toBe("Up Next");
+    expect(after.headers.get("Cache-Control")).toBe("public, max-age=60");
   } finally {
     source.end();
     await server.stop();

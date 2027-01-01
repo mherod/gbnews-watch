@@ -1,3 +1,4 @@
+import { broadcastsAt } from "./airtime";
 import { createCaptionHistory, type CaptionStorage } from "./caption-history";
 import { buildCorpus, corpusFromJson, corpusToJson, parseRssTitles, type CorpusJson } from "./corpus";
 import { deserializeMemory, emptyMemory, reinforceMemory, serializeMemory } from "./memory";
@@ -280,10 +281,16 @@ export function startCommentServer(options: CommentServerOptions): CommentServer
 
   const recent: WireComment[] = [];
   const spoken: CaptionLine[] = [];
-  const history = createCaptionHistory({
-    schedule, ...options.captionStorage,
-    onProgramme: slot => { void options.programmeStream?.(slot); },
-  });
+  const history = createCaptionHistory({ schedule, ...options.captionStorage });
+  async function currentStream() {
+    try {
+      const slot = onAirAt(await schedule());
+      return !stopped && slot && options.programmeStream ? await options.programmeStream(slot) : null;
+    } catch {
+      // Without a verified programme, listeners can still join the radio.
+      return null;
+    }
+  }
   /**
    * When each comment was *posted*, not when we saw it — the startup backfill
    * arrives at once but spans the preceding minutes, and stamping it with the
@@ -387,11 +394,8 @@ export function startCommentServer(options: CommentServerOptions): CommentServer
         }),
       "/api/captions": async () =>
         Response.json(await history.read(spoken), { headers: { "Cache-Control": "no-store" } }),
-      "/api/programme-stream": async () => {
-        const onAir = onAirAt(await schedule());
-        const stream = onAir && await options.programmeStream?.(onAir);
-        return Response.json(stream ?? null, { headers: { "Cache-Control": "no-store" } });
-      },
+      "/api/programme-stream": async () =>
+        Response.json(await currentStream(), { headers: { "Cache-Control": "no-store" } }),
       "/api/threads/:id": {
         GET: async request => {
           const thread = request.params.id;
@@ -418,10 +422,14 @@ export function startCommentServer(options: CommentServerOptions): CommentServer
       // between the (much slower) page re-fetches.
       "/api/schedule": async () => {
         const programmes = await schedule();
-        const now = onAirAt(programmes);
+        const now = Date.now();
+        const { onAir, nextUp } = broadcastsAt(programmes, now);
+        // The CDN must not serve the previous title after playback has changed.
+        const boundary = Math.min(onAir ? +onAir.end : Infinity, nextUp ? +nextUp.start : Infinity);
+        const seconds = Math.min(60, Math.floor((boundary - now) / 1000));
         return Response.json(
-          { onAir: now ? programmeToWire(now) : null, programmes: programmes.map(programmeToWire) },
-          { headers: { "Cache-Control": "public, max-age=60" } },
+          { onAir: onAir ? programmeToWire(onAir) : null, programmes: programmes.map(programmeToWire) },
+          { headers: { "Cache-Control": seconds > 0 ? `public, max-age=${seconds}` : "no-store" } },
         );
       },
       // The shared topic memory, minus `seen` (an internal dedupe list the
@@ -469,15 +477,22 @@ export function startCommentServer(options: CommentServerOptions): CommentServer
     if (server.subscriberCount(TOPIC) > 0) publish({ type: "status", stats: stats() });
   }, HEARTBEAT_MS);
 
+  // The broadcaster may go live after the listed start, even during a gap
+  // in the captions. Only the producer refreshes the shared playback clock.
+  const publishStream = options.programmeStream && !options.captionStorage?.readOnly;
+  const streamTimer = publishStream ? setInterval(currentStream, 15_000) : undefined;
+
   function retire() {
     stopped = true;
     clearInterval(heartbeat);
     clearInterval(roomTimer);
+    clearInterval(streamTimer);
     signal?.removeEventListener("abort", retire);
   }
 
   if (signal?.aborted) retire();
   else signal?.addEventListener("abort", retire, { once: true });
+  if (!stopped && publishStream) void currentStream();
   const finished = stopped ? Promise.resolve() : pump();
   if (!stopped && options.captions) void relayCaptions(options.captions);
 

@@ -104,7 +104,9 @@ export function createProgrammeStream({ store, readOnly, continuousId, signal, l
     pending ??= resolve(slot).catch(() => cached).then(async source => {
       if (signal?.aborted || activeStart !== +slot.start || now() >= +slot.end) return null;
       cached = validFor(source, slot, now()) ? source : null;
-      nextCheck = now() + (cached ? 5 * 60_000 : readOnly ? 15_000 : 45_000);
+      // Give a late opening another chance on the next 15-second tick.
+      const retry = readOnly || now() - +slot.start < 120_000 ? 10_000 : 45_000;
+      nextCheck = now() + (cached ? 5 * 60_000 : retry);
       const result = cached;
       if (result && store && !readOnly) {
         await store.save(JSON.stringify(result), { expireAtMs: +slot.end }).catch(() => {

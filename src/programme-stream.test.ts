@@ -61,6 +61,24 @@ test("simultaneous listeners share discovery and publish only the clock and ID u
   expect(writes).toEqual([[source, { expireAtMs: +slot.end }]]);
 });
 
+test("a stream opening 12 seconds late is found on the next check, without polling on every request", async () => {
+  let time = start, checks = 0;
+  const get = createProgrammeStream({
+    continuousId, now: () => time, load: async url => {
+      if (!url.endsWith("/streams")) return watch({ zero: start + 12_000 });
+      checks++;
+      return time < start + 12_000 ? "" : listing;
+    },
+  });
+  expect(await get(slot)).toBeNull();
+  time += 5000;
+  expect(await get(slot)).toBeNull();
+  expect(checks).toBe(1);
+  time += 10_000;
+  expect(await get(slot)).toEqual({ ...source, startedAt: start + 12_000 });
+  expect(checks).toBe(2);
+});
+
 test("the relay reader retries missing or stale metadata without scraping or writing", async () => {
   let time = start, accesses = 0;
   let snapshot = JSON.stringify({ ...source, programmeStart: start - hour });

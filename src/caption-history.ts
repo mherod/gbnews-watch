@@ -17,7 +17,6 @@ export interface CaptionStorage {
 
 interface HistoryOptions extends CaptionStorage {
   schedule: () => Promise<Programme[]>;
-  onProgramme?: (slot: Programme) => void;
   now?: () => number;
 }
 
@@ -29,7 +28,7 @@ async function loadLines(store: RoomStore) {
 /** Keep the longer transcript off the live socket and health poll. The source
  * checkpoints it even with no viewers. A cold reader joins that snapshot to
  * its live tail and never replays historical speech into the trend ranking. */
-export function createCaptionHistory({ schedule, storeFor, relay, readOnly, onProgramme, now = Date.now }: HistoryOptions) {
+export function createCaptionHistory({ schedule, storeFor, relay, readOnly, now = Date.now }: HistoryOptions) {
   let lines: CaptionLine[] = [];
   let programme: CaptionWindow | undefined;
   let store: RoomStore | null | undefined;
@@ -43,7 +42,6 @@ export function createCaptionHistory({ schedule, storeFor, relay, readOnly, onPr
     const time = now();
     const { onAir, nextUp } = broadcastsAt(grid, time);
     if (onAir) {
-      if (!readOnly) onProgramme?.(onAir);
       if (programme?.start !== +onAir.start) store = storeFor?.(+onAir.start);
       programme = { start: +onAir.start, end: +onAir.end };
     } else if (programme && time >= programme.end) {
