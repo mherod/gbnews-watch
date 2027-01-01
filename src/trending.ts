@@ -333,16 +333,27 @@ interface CaptionHit {
   end: number;
 }
 
-/** Keep the actual spoken form, including any alias, inflection or hyphen.
- * Trim context at sentence and speaker breaks, then at whole words. */
+const CAPTION_SIDE_LIMIT = 140;
+
+/** Keep the spoken form and enough of the surrounding thought to explain it.
+ * At a sentence edge, borrow one sentence from the same stretch of speech. */
 function captionExcerpt(body: string, { start, end }: CaptionHit) {
-  const boundary = /(?<=[.!?])\s+|…|>>/u;
-  const before = body.slice(0, start).split(boundary).at(-1)!.trimStart();
-  const after = body.slice(end).split(boundary, 1)[0]!.trimEnd();
+  const boundary = /…|>>/u;
+  const sentence = /(?<=[.!?])\s+/u;
+  const lead = body.slice(0, start).split(boundary).at(-1)!.trimStart().split(sentence);
+  const tail = body.slice(end).split(boundary, 1)[0]!.trimEnd().split(sentence, 2);
+  const nearEdge = (text: string) => (text.match(TOPIC_TOKEN)?.length ?? 0) < 2;
+  let before = lead.at(-1)!;
+  let after = tail[0]!;
+  if (lead.length > 1 && nearEdge(before)) before = lead.slice(-2).join(" ");
+  if (tail.length > 1 && nearEdge(after)) after = tail.join(" ");
+
+  // Leave space for the ellipsis and drop partial words at the outer edges.
+  const limit = CAPTION_SIDE_LIMIT - 1;
   return {
-    before: before.length > 68 ? "…" + before.slice(-68).replace(/^\S*/, "") : before,
+    before: before.length > CAPTION_SIDE_LIMIT ? "…" + before.slice(-limit).replace(/^\S*/, "") : before,
     match: body.slice(start, end),
-    after: after.length > 76 ? after.slice(0, 76).replace(/\S*$/, "") + "…" : after,
+    after: after.length > CAPTION_SIDE_LIMIT ? after.slice(0, limit).replace(/\S*$/, "") + "…" : after,
   };
 }
 

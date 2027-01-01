@@ -73,14 +73,44 @@ test("excerpts stop at a break, a speaker change or a stripped link", () => {
   expect(alias?.caption?.excerpt).toEqual({ before: "It's ", match: "Christo’s", after: " turn" });
 });
 
-test("long excerpts trim whole words either side of the actual spoken form", () => {
+test("long excerpts leave room for several subtitle lines on both sides, cut at whole words", () => {
   const [topic] = rank(posts("railways", "railways"), cue("the railways", 5),
     cue("earlier ".repeat(20) + "railway " + "passengers ".repeat(20)));
   const excerpt = topic!.caption!.excerpt;
   expect(excerpt.match).toBe("railway");
   expect(excerpt.before).toMatch(/^… (earlier )+$/);
   expect(excerpt.after).toMatch(/^( passengers)+ …$/);
-  expect(excerpt.before.length + excerpt.after.length).toBeLessThan(155);
+  for (const side of [excerpt.before, excerpt.after]) {
+    expect(side.length).toBeGreaterThan(120);
+    expect(side.length).toBeLessThanOrEqual(140);
+  }
+});
+
+test("a mention at a sentence edge includes the neighbouring thought on that side only", () => {
+  const comments = posts("NHS", "NHS");
+  const lead = cue("This was announced yesterday. Who will pay for the extra appointments?", 6);
+  const mention = cue("The NHS.", 3);
+  const follow = cue("It has set aside funds for weekend clinics. Call us with your views.");
+  const [live] = rank(comments, lead, mention);
+  const [updated] = rank(comments, lead, mention, follow);
+  const initial = { before: "Who will pay for the extra appointments? The ", match: "NHS", after: "." };
+  expect(live?.caption?.excerpt).toEqual(initial);
+  expect(updated?.caption?.excerpt).toEqual({
+    ...initial, after: ". It has set aside funds for weekend clinics.",
+  });
+  expect(updated?.caption?.at).toBe(now - 3000);
+  expect(updated?.score).toBe(live?.score);
+});
+
+test("extra sentence context never crosses speakers, pauses or removed links", () => {
+  const comments = posts("BBC", "BBC");
+  for (const lines of [
+    [cue("Previously on the programme.", 20), cue("BBC news.", 10), cue("Back in the studio.")],
+    [cue("An earlier speaker. >> BBC news. >> Another speaker.")],
+    [cue("Find details at https://example.org BBC news. https://example.org Read more.")],
+  ]) {
+    expect(rank(comments, ...lines)[0]?.caption?.excerpt).toEqual({ before: "", match: "BBC", after: " news." });
+  }
 });
 
 test("a complete phrase can span adjacent cues, but cannot jump punctuation, a link or a break", () => {

@@ -48,6 +48,8 @@ someone hits send.
   marks a presenter match. A subtitles icon means the topic also came up on
   air. Tap or hover over the subtitles icon, or focus the topic with the
   keyboard, to see the matching words in context and the UK broadcast time.
+  The preview shows up to 140 characters on each side of the match and can
+  include a neighbouring sentence when the phrase starts or ends a thought.
   Tap the icon again, tap outside the preview or press Escape to dismiss it.
   The number counts viewer comments. Select the topic name, count or emoji
   to filter the conversation.
