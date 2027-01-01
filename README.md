@@ -46,10 +46,11 @@ someone hits send.
 - **Trending** shows topics mentioned by at least two accounts. A TV icon
   means the programme title or description helped rank the topic. A microphone
   marks a presenter match. A subtitles icon means the topic also came up on
-  air. Hover over the icon or focus the topic with the keyboard for a short
-  extract of the live captions. It highlights the words that matched and
-  shows the UK broadcast time. Escape dismisses the preview. The number still
-  counts viewer comments. Select a topic or emoji to filter the conversation.
+  air. Tap or hover over the subtitles icon, or focus the topic with the
+  keyboard, to see the matching words in context and the UK broadcast time.
+  Tap the icon again, tap outside the preview or press Escape to dismiss it.
+  The number counts viewer comments. Select the topic name, count or emoji
+  to filter the conversation.
   The URL keeps the selection so you can share a filtered view.
 - **Conversation** orders threads by the newest live reply. Each thread shows
   the original and a recent reply, or the replies that match the filter.

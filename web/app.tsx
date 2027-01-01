@@ -4,6 +4,7 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useReducer,
   useRef,
   useState,
   type MutableRefObject,
@@ -28,6 +29,7 @@ import {
 import { canonicalTopic, entityPattern, registerPresenterEntities } from "../src/entities";
 import { Captions } from "./captions";
 import { TrendChip } from "./trend-chip";
+import { trendPreview } from "./trend-preview";
 import type { HlTerm } from "./comment";
 import { ConversationThread } from "./thread";
 import { groupThreads, matchesFilter, relatedTopics, threadMatches, topicIndex, usefulTopic } from "./threads";
@@ -358,7 +360,7 @@ function Trends({ trends, filter, onToggle, emoji, programmeTitle }: {
   const [edges, setEdges] = useState({ left: false, right: false });
   const lastRank = useRef(new Map<string, number>());
   const [moves, setMoves] = useState(new Map<string, string>());
-  const [preview, setPreview] = useState<string | null>(null);
+  const [preview, dispatchPreview] = useReducer(trendPreview, null);
   const order = trends.map(t => t.word).join("|");
 
   // A rank change gets a small arrow in the count's space. Never push its
@@ -406,7 +408,7 @@ function Trends({ trends, filter, onToggle, emoji, programmeTitle }: {
           <div className="trends__track">
             {trends.map(t => (
               <TrendChip key={t.word} trend={t} move={moves.get(t.word)} programmeTitle={programmeTitle}
-                open={preview === t.word} setPreview={setPreview}
+                open={preview?.word === t.word} dispatchPreview={dispatchPreview}
                 active={filter?.toLowerCase() === t.word.toLowerCase()} onToggle={onToggle} />
             ))}
             {emoji.map(e => (
