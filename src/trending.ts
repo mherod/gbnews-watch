@@ -379,6 +379,7 @@ function indexCaptions(words: string[], lines: readonly CaptionLine[], purpose: 
   discover = false) {
   const named = new Map<string, CaptionHit[]>();
   const spoken = new Map<string, CaptionHit[]>();
+  const nameParts = new Set<string>();
   let body = "";
   // Each cue has one broadcast time. If a caption ends with the same
   // phrase the next one starts with, keep the text but offer one stop.
@@ -426,12 +427,21 @@ function indexCaptions(words: string[], lines: readonly CaptionLine[], purpose: 
     });
     if (hit) {
       record(named, hit.canonical, span(hit.length));
+      if (discover && hit.canonical.includes(" ")) {
+        for (const part of hit.canonical.split(" ")) nameParts.add(normalize(part));
+      }
       trail.length = 0;
       continue;
     }
     const prev = matches[i - 1];
     if (prev && !TOPIC_GAP.test(body.slice(prev.index + prev[0].length, m.index))) trail.length = 0;
     const stem = normalize(m[0]);
+    const previousStem = trail.at(-1);
+    if (discover && previousStem && prev && previousStem !== stem && isCapitalized(m[0]) && isCapitalized(prev[0])
+        && isContentWord(previousStem) && isContentWord(stem)) {
+      nameParts.add(previousStem);
+      nameParts.add(stem);
+    }
     trail.push(stem);
     if (trail.length > 4) trail.shift(); // two endpoints and up to two linking words
     for (let size = 2; size <= trail.length; size++) {
@@ -449,7 +459,7 @@ function indexCaptions(words: string[], lines: readonly CaptionLine[], purpose: 
     if (!hits || !usefulTopic(word)) return;
     return { body, hits, entity };
   };
-  return { lookup, body, cues, named, spoken };
+  return { lookup, body, cues, named, spoken, nameParts };
 }
 
 type CaptionIndex = ReturnType<typeof indexCaptions>;
@@ -475,7 +485,8 @@ const broadcastNoise = new Set(("channel welcome join watch break hour minute se
   "January February March April May June July August September October November December " +
   "Monday Tuesday Wednesday Thursday Friday Saturday Sunday").split(" ").map(normalize));
 const genericSingle = new Set("secretary minister president nation british english scottish prime launch talk home eve bill".split(" "));
-const promotion = /\b(?:gb news|gbnews|news channel|uk only|terms and conditions|standard network|sponsors?|freeview|per entry|enter now|download our|scan the|chance to win|bonus draw|our app|podcast (?:available|join me)|on all platforms)\b/;
+const promotion = /\b(?:gb news|gbnews|news channel|sponsors?|freeview|download our|scan the|our app|podcast (?:available|join me)|on all platforms)\b/;
+const competition = /\b(?:uk only|terms and conditions|standard network|per entry|enter now|chance to win|bonus draw|cash prize|giveaway|how to win|all inclusive stay)\b/;
 export const trendKey = (word: string) => word.split(/[\s‐‑-]+/).map(normalize).join(" ");
 const containsTopic = (a: string, b: string) => (" " + a + " ").includes(" " + b + " ");
 
@@ -487,8 +498,12 @@ function discoverCaptionTopics(index: CaptionIndex, now: number, viewers: Trend[
   // Station idents and competition instructions often wrap across cues.
   const lines = new Map(cues.map((cue, i) => {
     const nearby = cues.slice(Math.max(0, i - 1), i + 2).filter(c => Math.abs(c.at - cue.at) <= 6_000);
-    return [cue.at, promotion.test(nearby.map(c => c.key).join(" ")) ? "" : cue.key];
+    const context = nearby.map(c => c.key).join(" ");
+    return [cue.at, promotion.test(context) || competition.test(context) ? "" : cue.key];
   }));
+  // A wrap changes the time of the final word, which the timeline uses.
+  // Compare the start of each phrase when deciding if it was repeated.
+  const began = (hit: CaptionHit) => cues.find(c => c.end > hit.start)!.at;
   const candidates: Trend[] = [];
   const consider = (key: string, occurrences: CaptionHit[], entity: boolean) => {
     if (occurrences.length < 2) return;
@@ -505,12 +520,16 @@ function discoverCaptionTopics(index: CaptionIndex, now: number, viewers: Trend[
     const hits = occurrences.filter(hit => {
       const line = lines.get(hit.at)!;
       if (!line || seen.has(line)) return false;
+      // "We head into Tuesday" and "they train" use nouns from the
+      // headlines as verbs. Still keep complete phrases like "head injury".
+      if (!entity && !phrase && /^[a-z]/.test(body[hit.start]!)
+          && /\b(?:i|we|you|he|she|they|it)\s+$/i.test(body.slice(Math.max(0, hit.start - 12), hit.start))) return false;
       seen.add(line);
       return true;
     });
     // A single sentence often wraps over several subtitle lines.
     const last = hits.at(-1);
-    if (!last || last.at - hits[0]!.at < 10_000) return;
+    if (!last || began(last) - began(hits[0]!) < 10_000) return;
     const forms = new Map<string, number>();
     for (const hit of hits) {
       const form = body.slice(hit.start, hit.end).replace(/['’]s$/i, "");
@@ -527,7 +546,9 @@ function discoverCaptionTopics(index: CaptionIndex, now: number, viewers: Trend[
       if (genericSingle.has(key) || key.endsWith("ly")) return;
       const subject = /(?:tion|ment|ism|ity|ance|ence|ship|ness|ics)$/.test(key);
       if (!proper && !supported && !subject) return;
-      if (hits.length < (proper ? 2 : 3)) return;
+      // One introduction followed by "thanks, James" is weak evidence
+      // for a separate topic when the full name has dropped out of rank.
+      if (hits.length < 3 && (!proper || index.nameParts.has(key))) return;
     }
     if (phrase && !entity && !proper && !supported && !stems.includes("of") && hits.length < 3) return;
     if (word === "UK" && hits.length < 3) return;
@@ -544,7 +565,8 @@ function discoverCaptionTopics(index: CaptionIndex, now: number, viewers: Trend[
   // A viewer trend already owns its caption timeline. Prefer a repeated
   // phrase to its individual words, e.g. "energy bills" over "energy".
   const result: Trend[] = [];
-  for (const t of candidates.sort((a, b) => b.score - a.score)) {
+  candidates.sort((a, b) => b.score - a.score || b.word.split(" ").length - a.word.split(" ").length);
+  for (const t of candidates) {
     const key = trendKey(t.word);
     // Two known identities can legitimately share words, including a family name.
     const distinct = (other: Trend) => named.has(t.word) && other.word !== t.word

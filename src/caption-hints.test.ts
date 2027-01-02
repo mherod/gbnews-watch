@@ -111,6 +111,45 @@ test("an alternating subtitle spelling keeps the party and its timeline together
     .toEqual(["Labour", "Labor"]);
 });
 
+test("a repeated verb in the forecast cannot borrow the headline weight of a noun", () => {
+  const corpus = { stems: new Set(["head", "injury", "train"]), phrases: new Set<string>() };
+  const weather = [
+    cue("As we head into the weekend.", 98), cue("Drier as we head through Saturday.", 60),
+    cue("Milder as we head into Tuesday.", 19),
+  ];
+  const topics = (...captions: CaptionLine[]) => computeTrends([], now, { corpus, captions });
+  expect(topics(...weather)).toEqual([]);
+  expect(topics(cue("They train in the morning.", 95), cue("We train at lunchtime.", 40),
+    cue("I train every evening."))).toEqual([]);
+  expect(topics(...weather, cue("A head injury was reported.", 16), cue("Following his head injury.")))
+    .toMatchObject([{ word: "head injury" }]);
+  expect(topics(cue("The train was delayed.", 96), cue("Our train has arrived.", 57),
+    cue("I missed the train."))).toMatchObject([{ word: "train" }]);
+});
+
+test("a repeated title beats its fragments and a single introduction does not promote the first name", () => {
+  const title = [cue("They went to film Junior Master", 80), cue("Chef in the spring.", 77),
+    cue("We watched Junior Master Chef last week.", 68)];
+  const topics = rank([], ...title);
+  expect(topics.map(t => t.word)).toEqual(["Junior Master Chef"]);
+  expect(captionMentions(topics[0]!.caption!, title).map(m => m.at)).toEqual([now - 77_000, now - 68_000]);
+  // Do not let a wrapped second mention stretch a short echo past the cutoff.
+  expect(rank([], cue("They filmed Junior Master Chef.", 35), cue("Our Junior Master", 27),
+    cue("Chef guest just arrived.", 24))).toEqual([]);
+  expect(rank([], cue("Thank you James.", 82), cue("That was James Price.", 31))).toEqual([]);
+  expect(rank([], cue("A statement from Burnham.", 92), cue("Welcome back Andy.", 42),
+    cue("Our thanks to Andy.", 13))).toEqual([]);
+  expect(rank([], cue("He was in Birmingham.", 76), cue("A new report from Birmingham.", 23)))
+    .toMatchObject([{ word: "Birmingham" }]);
+});
+
+test("a giveaway that began outside the discovery window cannot promote a holiday destination", () => {
+  expect(rank([], cue("Your chance to win a prize.", 121), cue("A five-star holiday in Cyprus.", 118),
+    cue("An all-inclusive stay with", 97), cue("flights and transfers in Cyprus.", 94))).toEqual([]);
+  expect(rank([], cue("Reports from Cyprus.", 80), cue("Further talks in Cyprus.", 21)))
+    .toMatchObject([{ word: "Cyprus" }]);
+});
+
 test("strong discussion keeps the lead and a spoken topic is discoverable in a full row", () => {
   const rows = posts("BBC", "BBC", "BBC", "NHS", "NHS", "EU", "EU", "Ofcom", "Ofcom");
   const lines = [cue("Reacting to Brexit.", 65), cue("The Brexit talks.", 30), cue("Since Brexit.")];

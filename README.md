@@ -338,7 +338,11 @@ The browser and the server use the same topic detector.
   for different subtitle lines at least ten seconds apart in the last two
   minutes of this programme. It groups recognised names, prefers complete
   phrases and checks individual words against the guide, headlines and
-  patterns in the speech. It skips station promotions and repeated lines.
+  patterns in the speech. A verb such as "head" in "we head into" earns
+  no evidence on its own. A first name heard as part of a longer name
+  needs a third line to stand alone. When a phrase wraps onto another
+  line, its first word determines the interval and its last word sets the
+  timeline marker. The detector skips station promotions and repeated lines.
   Up to three topics can come from speech when chat is quiet. A busy row
   keeps the leading viewer topics first. Open quotes stay available while
   you read or listen, until you close them or the programme changes.
