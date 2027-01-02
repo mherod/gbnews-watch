@@ -72,6 +72,20 @@ test("the Lis timeline preserves the spoken variants and skips ordinary lists", 
     .toEqual(["Jonathan List", "Liss", "List"]);
 });
 
+test("the on-air history combines guest spellings and titles without changing the quotes", () => {
+  const lines = [
+    cue("Welcome Tobias", 790), cue("Elwood to the studio.", 787), cue("Ellwood is here.", 450),
+    cue("President Trump spoke.", 66), cue("Donald J. Trump also said so.", 45),
+    cue("Mr. Trump and Trump.", 29), cue("Ivanka Trump arrived.", 16),
+    cue("He held a trump card.", 10), cue("Donald Trump Jr. is next.", 4),
+  ];
+  const ranked = rank(posts("Tobias Ellwood", "Elwood", "Trump", "President Trump"), ...lines);
+  const history = captionMentionsByTrend(ranked, lines, listing(900));
+  expect(history.get("Tobias Ellwood")?.map(m => m.excerpt.match)).toEqual(["Tobias Elwood", "Ellwood"]);
+  expect(history.get("Donald Trump")?.map(m => m.excerpt.match)).toEqual(["President Trump", "Donald J. Trump", "Trump"]);
+  expect(ranked.find(t => t.word === "Donald Trump")?.caption?.at).toBe(now - 29_000);
+});
+
 test("the excerpt follows the latest matching words, even across multiple subtitle lines", () => {
   const [topic] = rank(posts("EU", "EU"),
     cue("EU leaders met yesterday.", 13), cue("Next, the European", 7),

@@ -4,7 +4,7 @@
  * `computeTrends` on a short interval.
  */
 
-import { BOILERPLATE_STEMS, entityPattern, matchEntityAt, TOPIC_GAP } from "./entities";
+import { BOILERPLATE_STEMS, ENTITIES, entityPattern, matchEntityAt, TOPIC_GAP } from "./entities";
 import type { ProgrammeHints, ProgrammeReason } from "./programme-hints";
 import { CAPTION_WINDOW_MS, recentCaptions, type CaptionLine } from "./wire";
 
@@ -206,8 +206,13 @@ const phraseOnly = new Set((
   "big small little huge high low new old real same first last latest main " +
   "far farther further near left right better worse best worst less extra straight away " +
   "hundred thousand million billion " +
-  "use used set talking start bring brought stay started went absolute interesting wonder list"
+  "use used set talking start bring brought stay started went absolute interesting wonder"
 ).split(" ").map(normalize));
+// When a name guard rejects a word ("the Trumps", "shopping list"), the
+// ordinary word counter must not promote it back to the same person.
+for (const { aliases } of ENTITIES) {
+  for (const { text, guard } of aliases) if (guard && !text.includes(" ")) phraseOnly.add(normalize(text));
+}
 
 export function canStandAlone(stem: string) {
   return !STOPWORDS.has(stem) && !phraseOnly.has(stem) && !PURE_DIGITS.test(stem);

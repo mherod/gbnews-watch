@@ -558,6 +558,26 @@ test("restoring a discussion folds Jonathon into the one guest on the same progr
   expect(consolidateMemory(deserializeMemory(serializeMemory(old), NOW)).nodes.jonathon).toBeDefined();
 });
 
+test("old guest spellings and presidential titles keep one link and leave other people alone", () => {
+  const mem = emptyMemory(NOW);
+  for (const label of ["Elwood", "Ellwood", "Tobias Elwood", "Tobias Ellwood", "Donald Trump", "President Trump",
+    "Mr. Trump", "Trump", "Donald J. Trump", "Donald Trump Jr", "Ivanka Trump"]) {
+    mem.nodes[label.toLowerCase()] = {
+      label, authors: [label], weight: 4, lastSeen: NOW, sentSum: 0, sentCount: 0,
+    };
+  }
+  mem.edges[edgeKey("elwood", "president trump")] = { weight: 2, lastSeen: NOW };
+  mem.edges[edgeKey("president trump", "trump")] = { weight: 1, lastSeen: NOW };
+  const restored = consolidateMemory(deserializeMemory(serializeMemory(mem), NOW));
+  expect(Object.keys(restored.nodes).sort()).toEqual(["donald trump", "donald trump jr", "ivanka trump", "tobias ellwood"]);
+  expect(restored.nodes["donald trump"]?.authors).toHaveLength(5);
+  expect(restored.nodes["tobias ellwood"]?.authors).toHaveLength(4);
+  expect(Object.keys(restored.edges)).toEqual([edgeKey("donald trump", "tobias ellwood")]);
+  expect(canonicalizeTrends(restored, [t("Trump"), t("President Trump"), t("Elwood"), t("Ellwood")])
+    .map(trend => trend.word)).toEqual(["Donald Trump", "Tobias Ellwood"]);
+  expect(deserializeMemory(serializeMemory(restored), NOW)).toEqual(restored);
+});
+
 test("a lone old spelling migrates before a full-name topic exists", () => {
   const old = emptyMemory(NOW);
   old.nodes.christo = { label: "Christo", weight: 2, authors: ["a"], sentSum: 0, sentCount: 0, lastSeen: NOW };

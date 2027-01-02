@@ -15,6 +15,21 @@ function post(uuid: string, secondsAgo: number, body: string, thread?: string, p
 }
 const empty: TopicGraph = { nodes: [], links: [] };
 
+test("different titles and surname spellings connect the same thread and related topics", () => {
+  const threads = groupThreads([
+    post("a", 50, "Mr. Trump and Tobias Elwood"),
+    post("b", 10, "President Trump and Ellwood", "a"),
+    post("c", 5, "Donald Trump Jr."),
+    post("d", 4, "A trump card"),
+  ], now);
+  const topics = topicIndex([], empty, threads);
+  const selected = topics.find(t => t.label === "Donald Trump")!;
+  const matches = threads.filter(t => threadMatches(t, selected.label, selected.re));
+  expect(matches.map(t => t.id)).toEqual(["a"]);
+  expect(threadTopics(matches[0]!, topics).map(t => t.label).sort()).toEqual(["Donald Trump", "Tobias Ellwood"]);
+  expect(relatedTopics(selected.label, threads, matches, topics, empty).map(t => t.label)).toEqual(["Tobias Ellwood"]);
+});
+
 test("order conversations by the newest live post and read replies oldest first", () => {
   const root = post("a", 500, "Original");
   const first = post("b", 35, "First reply", "a");

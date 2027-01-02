@@ -707,6 +707,40 @@ test("Lis, Liss and name-like List mentions share one count and comment filter",
   expect(computeTrends(fromMany("waiting list", 4), NOW).map(t => t.word)).toContain("waiting list");
 });
 
+test("the two Ellwood spellings and presidential titles each give one count per comment", () => {
+  const guests = [
+    "Tobias Ellwood", "Tobias Elwood", "Elwood", "ELLWOOD", "Elwood’s view",
+    "elwoood", "Ellwood and Elwood", "tobias elwood", "Ellwoods view", "Tobias Elwoods comments",
+  ];
+  const names = [
+    "Donald Trump", "President Trump", "Mr Trump", "Mr. Trump", "TRUMP", "trump is speaking",
+    "Trump’s speech", "Trumps comments", "DONALD J TRUMP", "Donald J. Trump", "Donald Trump and Trump",
+    "president trump", "I agree with trump", "Trump", "President Donald Trump",
+    "backing trump and his team", "if trump gets a vote", "I understand trumps position", "trump hinted",
+    "President Donald J. Trump",
+  ];
+  const others = [
+    "Trump card", "a trump card", "Top Trumps", "the Trumps", "facts trump feelings", "truth trumps spin",
+    "Ivanka Trump", "Melania Trump’s visit", "Donald Trump Jr.", "Donald J. Trump, Jr.", "Donald Trump Junior",
+    "Eric Trump", "Barron Trump", "Mrs Trump", "Trump Tower", "trumpet", "Trumpington", "Eastwood", "Bellwood",
+    "Elwood Blues", "the Ellwoods",
+  ];
+  const rows = [...guests, ...names, ...others].map((body, i) => c(body, { author: String(i) }));
+  const trends = computeTrends(rows, NOW, { limit: 24 });
+  for (const [word, examples] of [["Tobias Ellwood", guests], ["Donald Trump", names]] as const) {
+    const group = trends.filter(t => t.word === word);
+    expect(group).toHaveLength(1);
+    expect(group[0]).toMatchObject({ recent: examples.length, authors: examples.length });
+    const re = termRegex(word, group[0]!.pattern);
+    expect(rows.filter(row => re.test(row.body)).map(row => row.body)).toEqual(examples);
+  }
+  expect(trends.some(t => /^(?:el+wo+d|president trump|trumps?|tobias)$/i.test(t.word))).toBe(false);
+  for (const body of others) {
+    const unrelated = computeTrends(fromMany(body, 3), NOW, { minTrends: 0 });
+    expect(unrelated.some(t => /^(?:donald trump|trumps?|tobias ellwood|ell?wo+ds?)$/i.test(t.word))).toBe(false);
+  }
+});
+
 test("a lowercase ambiguous alias does not conjure an entity", () => {
   const trends = computeTrends(fromMany("we need reform of the system", 3), NOW, { minTrends: 1 });
   expect(trends.some((t) => t.word === "Reform UK")).toBe(false); // lowercase 'reform' is the verb

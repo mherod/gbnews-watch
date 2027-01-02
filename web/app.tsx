@@ -13,7 +13,7 @@ import { createRoot } from "react-dom/client";
 
 import type { WireProgramme } from "../src/schedule";
 import { broadcastsAt } from "../src/airtime";
-import { discussedGuest, programmeHints, type ProgrammeHints } from "../src/programme-hints";
+import { discussedGuests, programmeHints, type ProgrammeHints } from "../src/programme-hints";
 import { CAPTION_LIMIT, type CaptionLine, type ServerMessage, type Stats, type WireComment } from "../src/wire";
 import { computeTrends, mergeStickyTrends, termRegex, type StickyEntry, type Trend } from "../src/trending";
 import { roomMood, type Mood } from "../src/sentiment";
@@ -514,8 +514,10 @@ function App() {
     }
   }
   const room = memoryRef.current;
-  const guest = useMemo(() => discussedGuest(onAir, room, live), [onAir, room, live]);
-  const programme = useMemo(() => programmeHints(onAir, programmes, guest), [onAir, programmes, guest]);
+  // Keep the caption index warm while new posts mention the same people.
+  const guestKey = useMemo(() => discussedGuests(onAir, room, live).join("\n"), [onAir, room, live]);
+  const programme = useMemo(() => programmeHints(onAir, programmes, guestKey ? guestKey.split("\n") : []),
+    [onAir, programmes, guestKey]);
   // The verdict belongs only to the lead presenter, even on broadcasts with multiple co-hosts.
   const host = programme?.presenters[0] ?? null;
   // How the room is taking the host: share of recent dispatches that mention

@@ -18,7 +18,7 @@
 
 import { scoreText } from "./sentiment";
 import { isTopicLabel, normalize, STOPWORDS, termRegex, TOPIC_TOKEN, type Trend } from "./trending";
-import { canonicalTopic, entityPattern, guestFirstNames, matchEntityAt } from "./entities";
+import { canonicalTopic, entityPattern, guestFirstNames, isCanonicalName, matchEntityAt } from "./entities";
 import type { ProgrammeHints } from "./programme-hints";
 import type { TopicGraph, TopicNode, TopicLink } from "./graph";
 
@@ -476,7 +476,7 @@ function topicTokens(label: string): Set<string> {
   // transfer unrelated mentions, voices and links to the longer phrase.
   // A shared first name alone cannot establish a match by subset. These
   // names have a programme-aware check in mergeAliases instead.
-  if (!isTopicLabel(label) || guestForenames.has(label.toLowerCase())) return out;
+  if (!isTopicLabel(label) || isCanonicalName(label) || guestForenames.has(label.toLowerCase())) return out;
   for (const m of label.matchAll(TOPIC_TOKEN)) {
     const stem = normalize(m[0]);
     if ((stem.length >= 3 || PURE_DIGITS.test(stem)) && !STOPWORDS.has(stem)) out.add(stem);

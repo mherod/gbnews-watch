@@ -23,11 +23,11 @@
  */
 
 export interface EntityAlias {
-  /** Lowercase alias — one or two whitespace-separated words. */
+  /** Lowercase alias with whitespace-separated words. */
   text: string;
   /** Must appear Capitalised in the comment to count (disambiguates common words). */
   requireCaps?: boolean;
-  /** Sticky matcher for a single word. Reuse its source in filters and highlights. */
+  /** Sticky matcher for the complete alias. Reuse its source in filters and highlights. */
   guard?: RegExp;
 }
 
@@ -44,17 +44,41 @@ export interface Entity {
 /** Convenience: an alias that only counts when Capitalised. */
 const caps = (text: string): EntityAlias => ({ text, requireCaps: true });
 
+// A surname can also be a verb or belong to somebody else. Keep these
+// exclusions in the alias itself so captions and clickable text agree.
+const trumpEnd = String.raw`\b(?![\s,‐‑-]+(?:jr|jnr|junior|cards?|suits?|up|tower|hotels?|organi[sz]ation)\b)`;
+const otherTrump = String.raw`(?<!\b(?:ivanka|melania|ivana|eric|barr?on|tiffany|fred|mary|lara|vanessa|mrs\.?|ms\.?|miss|top)\s+)`;
+const trumpAlias = (text: string, source: string): EntityAlias => ({
+  text, guard: new RegExp(source + trumpEnd, "iy"),
+});
+
+// Filters combine aliases under /i. Preserve case on just the part that
+// needs it on browsers that support scoped regular expression flags.
+function caseSensitive(source: string, fallback = source): string {
+  try {
+    return new RegExp("(?-i:" + source + ")").source;
+  } catch {
+    return fallback;
+  }
+}
+
+// Accept capitalised surnames, including "Trumps" without its apostrophe.
+// In lowercase, look for a subject or an object rather than a verb.
+const trumpBefore = String.raw`(?:^|(?<=[.!?]\s+)|(?<=\b(?:with|about|of|by|for|against|like|if|as|think|wants?|understand|backing|support|blame|love|hate)\s+))`;
+const trumpAfter = String.raw`(?=$|[.,!?'"’]|\s+(?:is|was|has|had|says?|said|would|will|should|could|can|does|did|wants?|needs?|gets?|again|and|to|[a-z]+ed|administration|campaign|derangement)\b)`;
+function trumpSurname(ending: string) {
+  const word = "trump" + ending;
+  const start = otherTrump + (ending ? String.raw`(?<!\bthe\s+)` : "");
+  const forms = [caseSensitive("T", "(?!)") + "rump" + ending, trumpBefore + word, word + trumpAfter];
+  return trumpAlias(word, start + "(?:" + forms.join("|") + ")");
+}
+
 // Reject noun phrases ("the waiting LIST") and imperatives ("List the
-// reasons"). Filters combine aliases under /i, so keep the initial capital
-// local to this spelling. Older browsers still get the context checks.
+// reasons"). Older browsers still get the context checks.
 const listAsName = (() => {
   const before = String.raw`(?<!\b(?:a|the|this|that|my|your|our|their|his|her|its|any|shopping|waiting|mailing|guest|wish|bucket|short|long|full|please)[\s-]+)`;
   const after = String.raw`\b(?!\s+(?:of|the|all|some|your|any|these|those|them|every|a|one|two|three|\d+)\b)`;
-  try {
-    return new RegExp(before + "(?-i:L)ist" + after, "iy");
-  } catch {
-    return new RegExp(before + "list" + after, "iy");
-  }
+  return new RegExp(before + caseSensitive("L") + "ist" + after, "iy");
 })();
 
 export const BOILERPLATE_STEMS = new Set([
@@ -67,7 +91,21 @@ export const BOILERPLATE_STEMS = new Set([
 // A first name needs a programme where the room has identified the guest
 // and nobody else shares the name. Full names work across programmes.
 const jonathan = ["jonathan", "jonathon", "johnathan", "johnathon"];
-export const guestFirstNames = new Map([["Jonathan Lis", jonathan]]);
+export const guestFirstNames = new Map([
+  ["Jonathan Lis", jonathan],
+  ["Tobias Ellwood", ["tobias"]],
+  ["Donald Trump", ["donald"]],
+]);
+
+// Never let a short form bypass a rejected full name ("Donald Trump Jr")
+// or take the first half of another name ("Donald Tusk"). Use the same
+// pattern in the counter, the comment filter and the caption highlighter.
+const otherSurname = caseSensitive("[A-Z][a-z]{2,}", "(?!)");
+export function guestFirstNamePattern(name: string, forms: readonly string[]) {
+  const surname = escapeRegex(name.split(" ").at(-1)!);
+  const following = "(?!\\s+(?:[a-z]\\.?\\s+)?(?:" + surname + "|jr|jnr|junior|" + otherSurname + ")\\b)";
+  return new RegExp("(?:" + forms.map(escapeRegex).join("|") + ")\\b" + following, "iy");
+}
 
 export const ENTITIES: Entity[] = [
   // ---- Institutions, bodies & abbreviations ----
@@ -223,6 +261,44 @@ export const ENTITIES: Entity[] = [
   { canonical: "Beverley Turner", category: "other", aliases: [{ text: "beverley turner" }, { text: "bev turner" }] },
 
   // ---- Politicians & room vocabulary harvested from the live feed ----
+  {
+    canonical: "Tobias Ellwood",
+    category: "other",
+    mergeTopics: true,
+    // Explicit missing apostrophes keep the filter in step with the plural
+    // stemmer. A family or a different full name is a separate topic.
+    aliases: ["ellwood", "elwood", "elwoood"].flatMap(last => [
+      { text: "tobias " + last }, { text: "tobias " + last + "s" },
+      { text: last, guard: new RegExp(last + "\\b(?!\\s+blues\\b)", "iy") },
+      { text: last + "s", guard: new RegExp("(?<!\\bthe\\s+)" + last + "s\\b", "iy") },
+    ]),
+  },
+  {
+    canonical: "Donald Trump",
+    category: "other",
+    mergeTopics: true,
+    aliases: [
+      trumpAlias("president donald j trump", String.raw`president\s+donald\s+j\.?\s+trump`),
+      trumpAlias("president donald trump", String.raw`president\s+donald\s+trump`),
+      trumpAlias("president trump", String.raw`president\s+trump`),
+      trumpAlias("donald j trump", String.raw`donald\s+j\.?\s+trump`),
+      trumpAlias("donald trump", String.raw`donald\s+trump`),
+      trumpAlias("mr trump", String.raw`mr\.?\s+trump`),
+      trumpSurname(""), trumpSurname("s"),
+    ],
+  },
+  // Reserve the longer name so a rejected surname cannot fall back to
+  // the generic two-word trend "Donald Trump".
+  {
+    canonical: "Donald Trump Jr",
+    category: "other",
+    mergeTopics: true,
+    aliases: ["donald j trump", "donald trump", "trump"].flatMap(prefix =>
+      ["jr", "jnr", "junior"].map(suffix => ({
+        text: prefix + " " + suffix,
+        guard: new RegExp(prefix.replace(" j ", " j\\.? ").replaceAll(" ", "\\s+") + ",?\\s+" + suffix + "\\b", "iy"),
+      }))),
+  },
   // (scripts/debug-sentiment-gaps.ts surfaced these fragmenting as bare
   // first/last names; stable public figures, so safe to curate.)
   { canonical: "Keir Starmer", category: "other", aliases: [{ text: "keir starmer" }, caps("starmer")] },
@@ -240,10 +316,11 @@ interface AliasEntry {
   canonical: string;
   requireCaps: boolean;
   guard?: RegExp;
+  length: number;
 }
 
 const SINGLE = new Map<string, AliasEntry>();
-const DOUBLE = new Map<string, AliasEntry>();
+const PHRASES = new Map<string, AliasEntry[]>();
 const PATTERNS = new Map<string, string>();
 const TOPIC_ALIASES = new Map<string, string>();
 
@@ -253,26 +330,32 @@ const wordGap = String.raw`(?:\s+|[-‐‑])`;
 export const TOPIC_GAP = new RegExp("^" + wordGap + "$");
 
 function indexEntity(e: Entity): void {
-  const forms = new Set<string>([e.canonical.toLowerCase()]);
+  const forms = new Map<string, string>();
+  const source = (s: string) => escapeRegex(s).replaceAll(" ", wordGap);
+  forms.set(e.canonical.toLowerCase(), source(e.canonical.toLowerCase()));
   for (const a of e.aliases) {
     const key = a.text.trim().toLowerCase();
     const parts = key.split(/\s+/);
-    const entry: AliasEntry = { canonical: e.canonical, requireCaps: !!a.requireCaps, guard: a.guard };
+    const guard = a.guard ?? (parts.length > 2 ? new RegExp(source(key) + "\\b", "iy") : undefined);
+    const entry: AliasEntry = { canonical: e.canonical, requireCaps: !!a.requireCaps, guard, length: parts.length };
     if (parts.length === 1) {
       // Last writer wins; the synthesized list is de-conflicted so a single
       // alias never legitimately points at two canonicals.
       SINGLE.set(parts[0]!, entry);
     } else {
-      DOUBLE.set(parts.slice(0, 2).join(" "), entry);
+      // Index by the opening pair, then verify the entire phrase, longest first.
+      const pair = parts.slice(0, 2).join(" ");
+      const choices = PHRASES.get(pair) ?? [];
+      choices.push(entry);
+      PHRASES.set(pair, choices.sort((a, b) => b.length - a.length));
     }
-    forms.add(key);
+    forms.set(key, guard?.source ?? source(key));
   }
-  if (e.mergeTopics) for (const form of forms) TOPIC_ALIASES.set(form, e.canonical);
+  if (e.mergeTopics) for (const form of forms.keys()) TOPIC_ALIASES.set(form, e.canonical);
   // Longest form first so a multi-word alias wins over a bare word in highlights.
   PATTERNS.set(
     e.canonical,
-    [...forms].sort((a, b) => b.length - a.length)
-      .map(s => SINGLE.get(s)?.guard?.source ?? escapeRegex(s).replaceAll(" ", wordGap)).join("|"),
+    [...forms].sort(([a], [b]) => b.length - a.length).map(([, pattern]) => pattern).join("|"),
   );
 }
 
@@ -333,13 +416,13 @@ function entityStem(w: string): string {
 export interface EntityHit {
   /** Canonical label to record. */
   canonical: string;
-  /** Tokens consumed (1 or 2). */
+  /** Number of tokens consumed by the whole alias. */
   length: number;
 }
 
 /**
- * Try to match a known entity starting at `tokens[i]`, preferring a two-word
- * alias over a one-word one. `requireCaps` aliases only match when the token
+ * Try to match a known entity starting at `tokens[i]`, longest alias first.
+ * `requireCaps` aliases only match when the token
  * starts uppercase, so "reform" the verb is ignored while "Reform" the party is
  * caught. Returns null when nothing matches.
  */
@@ -352,32 +435,42 @@ export function matchEntityAt(tokens: readonly string[], i: number, matches?: re
   const t1 = tokens[i + 1];
   if (t1 !== undefined) {
     const lower1 = t1.toLowerCase().replace(/['’]s$/, "");
-    const d = DOUBLE.get(`${lower0} ${lower1}`);
-    if (d && (!d.requireCaps || cap0)) {
+    const choices = PHRASES.get(`${lower0} ${lower1}`);
+    if (choices) for (const d of choices) {
+      if (d.requireCaps && !cap0) continue;
       const first = matches?.[i], second = matches?.[i + 1];
-      if (!first || !second || TOPIC_GAP.test(first.input.slice(first.index + t0.length, second.index))) {
-        return { canonical: d.canonical, length: 2 };
+      if (d.guard ? matchesGuard(d.guard, tokens, i, matches)
+        : !first || !second || TOPIC_GAP.test(first.input.slice(first.index + t0.length, second.index))) {
+        return { canonical: d.canonical, length: d.length };
       }
     }
   }
 
   const s = SINGLE.get(lower0) ?? SINGLE.get(entityStem(lower0));
   if (!s || (s.requireCaps && !cap0)) return null;
-  if (s.guard) {
-    const token = matches?.[i];
-    s.guard.lastIndex = token?.index ?? (i ? tokens.slice(0, i).join(" ").length + 1 : 0);
-    if (!s.guard.test(token?.input ?? tokens.join(" "))) return null;
-  }
+  if (s.guard && !matchesGuard(s.guard, tokens, i, matches)) return null;
   return { canonical: s.canonical, length: 1 };
+}
+
+function matchesGuard(guard: RegExp, tokens: readonly string[], i: number, matches?: readonly RegExpExecArray[]) {
+  const token = matches?.[i];
+  guard.lastIndex = token?.index ?? (i ? tokens.slice(0, i).join(" ").length + 1 : 0);
+  return guard.test(token?.input ?? tokens.join(" "));
 }
 
 /** Relabel only a complete alias. Older trend detectors sometimes saved
  * salutations such as "Love Cristo" as part of the presenter's name. */
 export function canonicalTopic(label: string): string {
   const name = label.trim().replace(/\s+/g, " ").replace(/['’]s$/i, "").replace(/^(?:love|hi|hello|thanks|evening) /i, "");
-  const key = name.toLowerCase();
+  const key = name.toLowerCase().replace(/[.,]+(?= |$)/g, "");
   if (SINGLE.get(key)?.requireCaps && !startsUppercase(name)) return label;
   return TOPIC_ALIASES.get(key) ?? label;
+}
+
+/** Complete identities only merge through their explicit aliases. A subset
+ * of the same words can refer to a different relative or a place. */
+export function isCanonicalName(label: string) {
+  return TOPIC_ALIASES.get(label.toLowerCase()) === label;
 }
 
 /** Regex-source alternation of every form of an entity, for highlight/filter. */

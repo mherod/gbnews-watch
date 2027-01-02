@@ -1,7 +1,7 @@
-import { canonicalTopic, entityPattern, guestFirstNames, matchEntityAt } from "./entities";
+import { canonicalTopic, entityPattern, guestFirstNamePattern, guestFirstNames, matchEntityAt } from "./entities";
 import type { MemoryNode, TopicMemory } from "./memory";
 import type { Programme, WireProgramme } from "./schedule";
-import { canStandAlone, isContentWord, normalize, stripNonProse, termRegex } from "./trending";
+import { canStandAlone, isContentWord, normalize, stripNonProse, termRegex, TOPIC_TOKEN } from "./trending";
 
 type Slot = Programme | WireProgramme;
 export type ProgrammeReason = "Programme title" | "Presenter" | "Programme description";
@@ -13,17 +13,31 @@ const generic = new Set(("join bring welcome live news new gbn show special repl
   "current affair headline interview issue coverage report top update highlights edition").split(" ").map(normalize));
 const keyFor = (s: string) => s.toLowerCase().replace(/['’]s\b/g, "s");
 const ambiguous = new Set(["will", "bill", "mark", "may", "hope", "rose", "dawn", "grace", "rich", "frank", "rob"]);
-const possibleSurname = /^[A-Z][a-z]{2,}$/;
+const firstNames = new Map([...guestFirstNames].map(([name, forms]) => [name, guestFirstNamePattern(name, forms)]));
+
+function matchesFirstName(name: string, token: RegExpExecArray) {
+  const re = firstNames.get(name);
+  if (!re) return true;
+  re.lastIndex = token.index;
+  return re.test(token.input);
+}
 
 /** A full name in this slot or an established room topic can identify a
  * guest. Another person sharing the name makes the short form unsafe. */
-export function discussedGuest(slot: Slot | undefined, room: TopicMemory | null, comments: readonly { body: string; postedAt: string }[]) {
-  if (!slot) return;
+export function discussedGuests(slot: Slot | undefined, room: TopicMemory | null, comments: readonly { body: string; postedAt: string }[]) {
+  const guests: string[] = [];
+  if (!slot) return guests;
   const start = time(slot.start), end = time(slot.end);
   const current = comments.filter(c => {
     const at = Date.parse(c.postedAt);
     return start <= at && at < end;
-  }).map(c => stripNonProse(c.body));
+  }).map(c => c.body);
+  // Use the same longest-name match as the trend counter. In particular,
+  // "Donald Trump Jr" is evidence against treating "Donald" as his father.
+  const evidence = [slot.description, ...current].map(text => {
+    const matches = [...stripNonProse(text).matchAll(TOPIC_TOKEN)];
+    return { matches, tokens: matches.map(m => m[0]) };
+  });
   const during = (node: MemoryNode) => node.lastSeen >= start && node.lastSeen < end && node.onAir?.[slot.title];
   for (const [name, forms] of guestFirstNames) {
     if (slot.presenters.some(p => forms.includes(p.split(" ")[0]!.toLowerCase()))) continue;
@@ -31,21 +45,22 @@ export function discussedGuest(slot: Slot | undefined, room: TopicMemory | null,
     let found = !!(saved && during(saved));
     let clash = Object.entries(room?.nodes ?? {}).some(([id, node]) => id !== name.toLowerCase()
       && id.includes(" ") && forms.includes(id.split(" ", 1)[0]!) && during(node));
-    for (const text of [slot.description, ...current]) {
-      // Look ahead so "Ask Jonathan Lis" also tests the second pair.
-      for (const [, first, last] of text.matchAll(/\b([a-zA-Z]+)\s+(?=([a-zA-Z]+)\b)/g)) {
-        if (!forms.includes(first!.toLowerCase())) continue;
-        if (canonicalTopic(first + " " + last) === name) found = true;
-        else if (possibleSurname.test(last!)) clash = true;
+    for (const { tokens, matches } of evidence) {
+      for (let i = 0; i + 1 < tokens.length; i++) {
+        if (!forms.includes(tokens[i]!.toLowerCase())) continue;
+        const named = matchEntityAt(tokens, i, matches);
+        if (named?.canonical === name) found = true;
+        else if (named || !matchesFirstName(name, matches[i]!)) clash = true;
       }
     }
-    if (found && !clash) return name;
+    if (found && !clash) guests.push(name);
   }
+  return guests;
 }
 
 /** Score only language the audience actually uses. Repeated programme
  * descriptions count once each when estimating common schedule vocabulary. */
-export function programmeHints(slot: Slot | undefined, grid: readonly Slot[], guest?: string) {
+export function programmeHints(slot: Slot | undefined, grid: readonly Slot[], guests: readonly string[] = []) {
   if (!slot) return undefined;
   const frequency = new Map<string, number>();
   const docs = new Set(grid.map(p => p.description).filter(Boolean));
@@ -85,10 +100,8 @@ export function programmeHints(slot: Slot | undefined, grid: readonly Slot[], gu
     const pattern = [entityPattern(display) ?? escape(display)];
     if (display !== first) aliases.set(keyFor(display), display);
     if (safe && !matchEntityAt([first], 0)) {
-      for (const form of guestFirstNames.get(display) ?? [simple]) {
-        aliases.set(form, display);
-        pattern.push(escape(form));
-      }
+      for (const form of guestFirstNames.get(display) ?? [simple]) aliases.set(form, display);
+      pattern.push(firstNames.get(display)?.source ?? escape(simple));
     }
     const source = pattern.join("|");
     cues.set(display, { reason: "Presenter", pattern: source });
@@ -96,10 +109,11 @@ export function programmeHints(slot: Slot | undefined, grid: readonly Slot[], gu
   });
 
   // An unbilled guest gains neither the host verdict nor a presenter boost.
-  const forms = guest && guestFirstNames.get(guest);
-  if (guest && forms && !cues.has(guest)) {
+  for (const guest of guests) {
+    const forms = guestFirstNames.get(guest);
+    if (!forms || cues.has(guest)) continue;
     for (const form of forms) aliases.set(form, guest);
-    cues.set(guest, { pattern: [entityPattern(guest), ...forms.map(escape)].join("|") });
+    cues.set(guest, { pattern: [entityPattern(guest), firstNames.get(guest)!.source].join("|") });
   }
 
   // A short multi-word title yields both its spelling and a conservative
@@ -137,10 +151,7 @@ export function programmeHints(slot: Slot | undefined, grid: readonly Slot[], gu
         key += (j === i ? "" : " ") + keyFor(tokens[j]!);
         const canonical = aliases.get(key) ?? (/['’]s$/i.test(tokens[j]!) ? aliases.get(key.slice(0, -1)) : undefined);
         // A caption can refer to somebody the room hasn't discussed.
-        if (canonical && canonical === guest && i === j && possibleSurname.test(tokens[j + 1] ?? "")) {
-          const here = matches[j]!;
-          if (/^\s+$/.test(here.input.slice(here.index + here[0].length, matches[j + 1]!.index))) continue;
-        }
+        if (canonical && i === j && !matchesFirstName(canonical, matches[i]!)) continue;
         if (canonical) best = { canonical, length: j - i + 1 };
       }
       return best;
