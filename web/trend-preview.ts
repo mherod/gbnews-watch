@@ -11,7 +11,9 @@ export function trendPreview(current: Preview, action: PreviewAction): Preview {
   const { type, word } = action;
   const same = current?.word === word;
   switch (type) {
-    case "hover": return same ? current : { word, pinned: false };
+    // A new chip can move under a stationary pointer as the studio changes
+    // subject. Only an explicit choice should replace a pinned quote.
+    case "hover": return same || current?.pinned ? current : { word, pinned: false };
     case "focus": return same && current.pinned ? current : { word, pinned: true };
     case "select": return same ? { word, pinned: true, at: action.at } : current;
     case "toggle": return same && current.pinned ? null : { word, pinned: true };

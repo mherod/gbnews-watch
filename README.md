@@ -49,11 +49,14 @@ someone hits send.
 - **Subtitles** show what is being said on air, a few seconds behind the
   broadcast. YouTube's speech recognition writes them, misheard names
   included. The bar appears once there is something to show.
-- **Trending** shows topics mentioned by at least two accounts. A TV icon
-  means the programme title or description helped rank the topic. A microphone
-  marks a presenter match. The number beside the subtitles icon counts
-  distinct on-air mentions across the current programme. The number after
-  the topic counts viewer comments.
+- **Trending** combines topics discussed by at least two accounts with
+  subjects that come up repeatedly in the last two minutes of subtitles.
+  Tap a topic marked **On air** to read the quotes and browse the timeline
+  before anyone comments. Once viewers join in, tap the topic name to
+  filter their comments or the subtitle icon to see what was said.
+  The subtitle count covers the whole programme. The number after the
+  topic counts recent viewer comments. A TV icon signals a match with the
+  programme title or description. A microphone marks a presenter match.
   Tap or hover over the subtitles icon, or focus the topic with the
   keyboard, to see the matching words in context and the UK broadcast time.
   The preview shows up to 140 characters on each side of the match and can
@@ -331,7 +334,15 @@ The browser and the server use the same topic detector.
   distinctive description words by 10%. Only the strongest applicable
   signal counts. Two accounts must mention the topic during the slot.
   The guide supplies no extra mentions and requires no external model.
-- **Live captions** help rank topics that at least two viewers have already
+- **On-air topics** can appear before the first comment. The detector looks
+  for different subtitle lines at least ten seconds apart in the last two
+  minutes of this programme. It groups recognised names, prefers complete
+  phrases and checks individual words against the guide, headlines and
+  patterns in the speech. It skips station promotions and repeated lines.
+  Up to three topics can come from speech when chat is quiet. A busy row
+  keeps the leading viewer topics first. Open quotes stay available while
+  you read or listen, until you close them or the programme changes.
+- **Live captions** also help rank topics that at least two viewers have
   mentioned. A recognised name or complete phrase gets up to a 25% lift.
   A single ordinary word needs two distinct subtitle lines and gets up to
   15%. The detector follows phrases across adjacent lines and recognises

@@ -53,6 +53,8 @@ export interface CaptionMention {
 
 export interface Trend {
   word: string;
+  /** An independently recurring subject on air. Counts still describe real comments. */
+  source?: "captions";
   recent: number;
   prior: number;
   score: number;
@@ -76,7 +78,7 @@ export interface Trend {
   };
   /** Viewer terms folded into a longer label, even after the live boost fades. */
   captionAliases?: string[];
-  /** Distinct voices (authors) behind this trend; <2 means single-voice filler. */
+  /** Distinct viewer accounts. An on-air subject can have none. */
   authors?: number;
   /** Filler shown only to keep the row populated when little is trending; the UI mutes it. */
   weak?: boolean;
@@ -328,8 +330,10 @@ export interface TrendOptions {
   corpus?: { stems: ReadonlySet<string>; phrases: ReadonlySet<string> };
   /** Temporary title aliases, presenters and distinctive synopsis words. */
   programme?: ProgrammeHints;
-  /** Recent subtitles can corroborate a viewer topic. They never add votes. */
+  /** Speech can corroborate a viewer topic or introduce its own. It never adds votes. */
   captions?: readonly CaptionLine[];
+  /** The shared viewer map uses only the corroboration, never independent speech. */
+  captionTopics?: boolean;
 }
 
 function topicAt(tokens: string[], matches: RegExpExecArray[], i: number, programme?: ProgrammeHints) {
@@ -369,9 +373,10 @@ function captionExcerpt(body: string, { start, end }: CaptionHit) {
   };
 }
 
-/** Index only phrases the audience is already discussing. Keep entity hits
- * separate so "reform" the verb cannot corroborate the party. */
-function indexCaptions(words: string[], lines: readonly CaptionLine[], purpose: "ranking" | "history", programme?: ProgrammeHints) {
+/** Discover phrases only in the short live window. The programme archive
+ * looks up selected terms, never mining hours of speech on each update. */
+function indexCaptions(words: string[], lines: readonly CaptionLine[], purpose: "ranking" | "history", programme?: ProgrammeHints,
+  discover = false) {
   const named = new Map<string, CaptionHit[]>();
   const spoken = new Map<string, CaptionHit[]>();
   let body = "";
@@ -431,36 +436,136 @@ function indexCaptions(words: string[], lines: readonly CaptionLine[], purpose: 
     if (trail.length > 4) trail.shift(); // two endpoints and up to two linking words
     for (let size = 2; size <= trail.length; size++) {
       const key = trail.slice(-size).join(" ");
-      if (wanted.has(key)) record(spoken, key, span(size));
+      if (wanted.has(key) || (discover && size <= 3)) record(spoken, key, span(size));
     }
-    if (!wanted.has(stem)) continue;
+    if (!discover && !wanted.has(stem)) continue;
     if (purpose === "ranking" && lastLine.get(stem) === cue.key) continue;
     lastLine.set(stem, cue.key);
     record(spoken, stem, span(1));
   }
-  return (word: string) => {
+  const lookup = (word: string) => {
     const entity = !!entityPattern(word) || !!programme?.cues.has(word);
     const hits = entity ? named.get(word) : spoken.get(stemKey(word));
     if (!hits || !usefulTopic(word)) return;
     return { body, hits, entity };
   };
+  return { lookup, body, cues, named, spoken };
 }
 
-function captionEvidence(real: Trend[], lines: readonly CaptionLine[], now: number, programme?: ProgrammeHints) {
-  const lookup = indexCaptions(real.map(t => t.word), recentCaptions(lines, now), "ranking", programme);
-  return (word: string) => {
-    const found = lookup(word);
-    if (!found) return;
-    const { body, hits, entity } = found;
-    // One ordinary word needs a second distinct line, not a stutter.
-    if (!entity && !word.includes(" ") && hits.length < 2) return;
-    const hit = hits.at(-1)!;
-    const lift = entity || word.includes(" ") ? 0.25 : 0.15;
-    return {
-      at: hit.at, excerpt: captionExcerpt(body, hit),
-      factor: 1 + lift * (1 - (now - hit.at) / CAPTION_WINDOW_MS),
-    };
+type CaptionIndex = ReturnType<typeof indexCaptions>;
+
+function captionEvidence(index: CaptionIndex, word: string, now: number) {
+  const found = index.lookup(word);
+  if (!found) return;
+  const { body, hits, entity } = found;
+  // One ordinary word needs a second distinct line, not a stutter.
+  if (!entity && !word.includes(" ") && hits.length < 2) return;
+  const hit = hits.at(-1)!;
+  const lift = entity || word.includes(" ") ? 0.25 : 0.15;
+  return {
+    at: hit.at, excerpt: captionExcerpt(body, hit),
+    factor: 1 + lift * (1 - (now - hit.at) / CAPTION_WINDOW_MS),
   };
+}
+
+const broadcastNoise = new Set(("channel welcome join watch break hour minute second morning evening today tonight " +
+  "coming ahead still show programme presenter guest viewers listeners studio headline question answer story " +
+  "entry competition prize network phone call text number email website app sponsor link share subscribe " +
+  "day month year week pound million kind sort point fact matter part thing lot level place idea course " +
+  "January February March April May June July August September October November December " +
+  "Monday Tuesday Wednesday Thursday Friday Saturday Sunday").split(" ").map(normalize));
+const genericSingle = new Set("secretary minister president nation british english scottish prime launch talk home eve bill".split(" "));
+const promotion = /\b(?:gb news|gbnews|news channel|uk only|terms and conditions|standard network|sponsors?|freeview|per entry|enter now|download our|scan the|chance to win|bonus draw|our app|podcast (?:available|join me)|on all platforms)\b/;
+export const trendKey = (word: string) => word.split(/[\s‐‑-]+/).map(normalize).join(" ");
+const containsTopic = (a: string, b: string) => (" " + a + " ").includes(" " + b + " ");
+
+/** A short stretch of speech can introduce a topic before the first reply.
+ * Count different lines, never the number of times a word stutters in one. */
+function discoverCaptionTopics(index: CaptionIndex, now: number, viewers: Trend[], options: TrendOptions,
+  programme: ProgrammeHints) {
+  const { body, named, spoken, cues } = index;
+  // Station idents and competition instructions often wrap across cues.
+  const lines = new Map(cues.map((cue, i) => {
+    const nearby = cues.slice(Math.max(0, i - 1), i + 2).filter(c => Math.abs(c.at - cue.at) <= 6_000);
+    return [cue.at, promotion.test(nearby.map(c => c.key).join(" ")) ? "" : cue.key];
+  }));
+  const candidates: Trend[] = [];
+  const consider = (key: string, occurrences: CaptionHit[], entity: boolean) => {
+    if (occurrences.length < 2) return;
+    const stems = key.split(" ");
+    const phrase = stems.length > 1;
+    if (entity) {
+      if (key === "GB" || !usefulTopic(key) || programme?.cues.get(key)?.reason) return;
+    } else {
+      if (new Set(stems).size !== stems.length) return;
+      if (!stems.every((s, i) => (stems.length === 3 && i === 1 && s === "of")
+          || (isContentWord(s) && canStandAlone(s) && !broadcastNoise.has(s) && !chat.has(s)))) return;
+    }
+    const seen = new Set<string>();
+    const hits = occurrences.filter(hit => {
+      const line = lines.get(hit.at)!;
+      if (!line || seen.has(line)) return false;
+      seen.add(line);
+      return true;
+    });
+    // A single sentence often wraps over several subtitle lines.
+    const last = hits.at(-1);
+    if (!last || last.at - hits[0]!.at < 10_000) return;
+    const forms = new Map<string, number>();
+    for (const hit of hits) {
+      const form = body.slice(hit.start, hit.end).replace(/['’]s$/i, "");
+      forms.set(form, (forms.get(form) ?? 0) + 1);
+    }
+    const word = entity ? key : bestForm(forms)!;
+    if (!usefulTopic(word)) return;
+    const hint = programme?.reason(word);
+    const supported = hint || options.corpus?.phrases.has(key) || stems.every(s => options.corpus?.stems.has(s));
+    const proper = !entity && hits.filter(h => !isSentenceInitial(body, h.start)
+      && body.slice(h.start, h.end).split(/\s+/).every(isCapitalized)).length >= 2;
+    // Ordinary words need stronger evidence than a name or a specific phrase.
+    if (!entity && !phrase) {
+      if (genericSingle.has(key) || key.endsWith("ly")) return;
+      const subject = /(?:tion|ment|ism|ity|ance|ence|ship|ness|ics)$/.test(key);
+      if (!proper && !supported && !subject) return;
+      if (hits.length < (proper ? 2 : 3)) return;
+    }
+    if (phrase && !entity && !proper && !supported && !stems.includes("of") && hits.length < 3) return;
+    if (word === "UK" && hits.length < 3) return;
+    const pattern = programme?.cues.get(word)?.pattern ?? entityPattern(word)
+      ?? [...forms.keys()].map(form => form.replace(/[\s‐‑-]+/g, "(?:\\s+|[-‐‑])")).join("|");
+    const score = (Math.min(hits.length, 6) + (entity || phrase || proper ? 2 : 0) + (supported ? 1 : 0))
+      * (1 - (now - last.at) / CAPTION_WINDOW_MS);
+    candidates.push({ word, pattern, score, source: "captions", recent: 0, prior: 0, authors: 0,
+      caption: { topic: word, at: last.at, excerpt: captionExcerpt(body, last), baseScore: 0 } });
+  };
+  for (const [name, hits] of named) consider(name, hits, true);
+  for (const [key, hits] of spoken) consider(key, hits, false);
+
+  // A viewer trend already owns its caption timeline. Prefer a repeated
+  // phrase to its individual words, e.g. "energy bills" over "energy".
+  const result: Trend[] = [];
+  for (const t of candidates.sort((a, b) => b.score - a.score)) {
+    const key = trendKey(t.word);
+    // Two known identities can legitimately share words, including a family name.
+    const distinct = (other: Trend) => named.has(t.word) && other.word !== t.word
+      && (named.has(other.word) || !!entityPattern(other.word));
+    if (viewers.some(v => !distinct(v) && (containsTopic(key, trendKey(v.word)) || containsTopic(trendKey(v.word), key)))) continue;
+    if (!key.includes(" ") && candidates.some(c => c !== t && !distinct(c) && containsTopic(trendKey(c.word), key))) continue;
+    const parts = new Set(key.split(" ").filter(p => p !== "of"));
+    if (result.some(r => !distinct(r) && trendKey(r.word).split(" ").some(p => parts.has(p)))) continue;
+    result.push(t);
+    if (result.length === 3) break;
+  }
+  return result;
+}
+
+/** Keep the discussion in front, with one on-air discovery visible in a
+ * busy row. A quiet room can show more of what the studio is discussing. */
+function mixTrends(viewers: Trend[], speech: Trend[], limit: number) {
+  const count = Math.min(speech.length, Math.max(limit - viewers.length, limit >= 3 ? 1 : 0));
+  const row = viewers.slice(0, limit - count);
+  if (count) row.splice(2, 0, speech[0]!);
+  return row.concat(speech.slice(1, count));
 }
 
 type TrendCaption = NonNullable<Trend["caption"]>;
@@ -468,7 +573,7 @@ type TrendCaption = NonNullable<Trend["caption"]>;
 const captionTopics = (caption: TrendCaption) => [...(caption.related ?? []), caption.topic];
 
 function searchCaptions(words: string[], lines: readonly CaptionLine[], programme?: ProgrammeHints) {
-  const lookup = indexCaptions(words, lines, "history", programme);
+  const { lookup } = indexCaptions(words, lines, "history", programme);
   const result = new Map<string, CaptionMention[]>();
   for (const word of words) {
     const found = lookup(word);
@@ -1063,11 +1168,12 @@ export function computeTrends(comments: readonly TrendInput[], now: number, opti
   // shown to keep the row from emptying when little is happening, but flagged
   // `weak` so the UI mutes them instead of passing them off as genuine trends.
   const real = candidates.filter((t) => (t.authors ?? 0) >= 2);
-  const spoken = real.length && options.captions?.length
-    ? captionEvidence(real, options.captions, now, programme) : undefined;
+  const discover = options.captionTopics !== false;
+  const spoken = options.captions?.length && (real.length || discover)
+    ? indexCaptions(real.map(t => t.word), recentCaptions(options.captions, now), "ranking", programme, discover) : undefined;
   for (const t of real) {
     const reason = programme?.reason(t.word);
-    const match = spoken?.(t.word);
+    const match = spoken && captionEvidence(spoken, t.word, now);
     if (!reason && !match) continue;
     if (programme && (reason || programme.start > now - recentMs)) {
       // At a handover, yesterday's comments can still be in the recent
@@ -1090,9 +1196,17 @@ export function computeTrends(comments: readonly TrendInput[], now: number, opti
   real.sort((a, b) => b.score - a.score);
   const filler = [...candidates.filter((t) => (t.authors ?? 0) < 2), ...singles].sort((a, b) => b.score - a.score);
 
-  const result = real.slice(0, limit);
+  const speech = spoken && discover ? discoverCaptionTopics(spoken, now, real, options, programme) : [];
+  for (const t of speech) {
+    const re = termRegex(t.word, t.pattern);
+    const comments = parsed.filter(c => c.isRecent && (!programme || c.during) && re.test(c.cleanBody));
+    t.recent = comments.length;
+    t.authors = new Set(comments.map(c => c.author)).size;
+  }
+  const result = mixTrends(real, speech, limit);
   for (const t of filler) {
-    if (result.length >= minTrends) break;
+    if (result.length >= Math.min(minTrends, limit)) break;
+    if (speech.some(s => containsTopic(trendKey(s.word), trendKey(t.word)))) continue;
     result.push({ ...t, weak: true });
   }
   return result;
@@ -1125,8 +1239,12 @@ export function mergeStickyTrends(
   // the sticky slot instead of parking the old spelling beside the new chip.
   const stemKey = (word: string) => word.toLowerCase().split(/\s+/).map(normalize).join(" ");
 
-  // Only real trends earn a dwell; filler is ephemeral (shown this tick or not).
-  for (const t of fresh) if (!t.weak) sticky.set(stemKey(t.word), { until: now + stickyMs, trend: t });
+  // A speech-led topic expires with the short caption window. It must not
+  // linger as a viewer topic with no comments or survive a handover.
+  for (const t of fresh) {
+    if (t.source === "captions") sticky.delete(stemKey(t.word));
+    else if (!t.weak) sticky.set(stemKey(t.word), { until: now + stickyMs, trend: t });
+  }
   for (const [key, entry] of sticky) if (entry.until <= now) sticky.delete(key);
 
   // A merged topic replaces its fragments. When "Cambridge University" arrives,
@@ -1153,14 +1271,15 @@ export function mergeStickyTrends(
       return { ...rest, score: caption.baseScore };
     })
     .sort((a, b) => b.score - a.score);
-  const freshReal = fresh.filter((t) => !t.weak).sort((a, b) => b.score - a.score);
+  const freshReal = fresh.filter((t) => !t.weak && !t.source).sort((a, b) => b.score - a.score);
+  const speech = fresh.filter(t => t.source === "captions");
   const freshWeak = fresh.filter((t) => t.weak).sort((a, b) => b.score - a.score);
 
   // The row is deduped by the same normalized identity, so one topic renders
   // one chip whichever spelling each entry happens to carry.
   const seen = new Set<string>();
   const row: Trend[] = [];
-  for (const t of [...freshReal, ...faded, ...freshWeak]) {
+  for (const t of [...mixTrends(freshReal, speech, display), ...faded, ...freshWeak]) {
     const key = stemKey(t.word);
     if (seen.has(key)) continue;
     seen.add(key);

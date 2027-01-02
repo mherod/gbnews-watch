@@ -172,7 +172,13 @@ export const ENTITIES: Entity[] = [
   { canonical: "Turkey", category: "country", aliases: [caps("turkey")] }, // caps: the bird is lowercase
 
   // ---- UK political parties (canonical names fixed by the product owner) ----
-  { canonical: "Labour", category: "party", aliases: [caps("labour"), { text: "labour party" }] },
+  {
+    canonical: "Labour", category: "party",
+    // The captions switch spelling mid-discussion. Leave manual labor and
+    // the Australian party alone when looking up the UK party.
+    aliases: [caps("labour"), { text: "labour party" },
+      { ...caps("labor"), guard: new RegExp("(?<!\\baustralian\\s+)" + caseSensitive("L") + "abor\\b", "iy") }],
+  },
   {
     canonical: "Conservative",
     category: "party",

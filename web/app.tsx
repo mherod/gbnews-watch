@@ -14,8 +14,8 @@ import { createRoot } from "react-dom/client";
 import type { WireProgramme } from "../src/schedule";
 import { broadcastsAt } from "../src/airtime";
 import { discussedGuests, programmeHints, type ProgrammeHints } from "../src/programme-hints";
-import { CAPTION_LIMIT, type CaptionLine, type ServerMessage, type Stats, type WireComment } from "../src/wire";
-import { computeTrends, mergeStickyTrends, termRegex, type StickyEntry, type Trend } from "../src/trending";
+import { CAPTION_LIMIT, recentCaptions, type CaptionLine, type ServerMessage, type Stats, type WireComment } from "../src/wire";
+import { computeTrends, mergeStickyTrends, termRegex, trendKey, type StickyEntry, type Trend } from "../src/trending";
 import { roomMood, type Mood } from "../src/sentiment";
 import { isEmoji, topEmoji, type EmojiCount } from "../src/emoji";
 import type { TopicGraph } from "../src/graph";
@@ -30,7 +30,7 @@ import { canonicalTopic, entityPattern, registerPresenterEntities } from "../src
 import { Captions } from "./captions";
 import { TrendChip } from "./trend-chip";
 import { trendPreview } from "./trend-preview";
-import { useCaptionMentions } from "./use-caption-mentions";
+import { useCaptionHistory, useCaptionMentions } from "./use-caption-mentions";
 import type { HlTerm } from "./comment";
 import { ConversationThread } from "./thread";
 import { groupThreads, matchesFilter, relatedTopics, threadMatches, topicIndex, usefulTopic } from "./threads";
@@ -284,7 +284,7 @@ function useTrends(
   latest.current = { comments, captions };
   const sticky = useRef<Map<string, StickyEntry>>(new Map());
   const previousProgramme = useRef<ProgrammeHints>(undefined);
-  const populated = comments.length > 0;
+  const populated = comments.length > 0 || captions.length > 0;
   useEffect(() => {
     // A guest may be identified after the first-name chip appeared. Retire
     // the reverse mapping too when that temporary alias goes out of scope.
@@ -356,7 +356,7 @@ function Sparkline({ postedAt, now }: { postedAt: number[]; now: number }) {
 }
 
 // ---------------------------------------------------------------- header
-function Trends({ trends, filter, onToggle, emoji, programme, captions, now }: {
+function Trends({ trends: live, filter, onToggle, emoji, programme, captions, now }: {
   trends: Trend[];
   filter: string | null;
   onToggle: (word: string) => void;
@@ -370,6 +370,28 @@ function Trends({ trends, filter, onToggle, emoji, programme, captions, now }: {
   const lastRank = useRef(new Map<string, number>());
   const [moves, setMoves] = useState(new Map<string, string>());
   const [preview, dispatchPreview] = useReducer(trendPreview, null);
+  // The short speech window can expire halfway through reading or playing
+  // a quote. Keep only the chosen chip in place until the reader closes it.
+  const [held, setHeld] = useState<{ trend: Trend; index: number; start?: number }>();
+  const selected = preview?.pinned ? preview.word : undefined;
+  const start = programme?.start;
+  useLayoutEffect(() => {
+    if (held && held.trend.word === selected) {
+      if (held.start !== start) dispatchPreview({ type: "dismiss", word: selected });
+      return;
+    }
+    const index = live.findIndex(t => t.word === selected);
+    const trend = live[index];
+    setHeld(trend?.source === "captions" ? { trend, index, start } : undefined);
+  }, [selected, start, live, held]);
+  const trends = useMemo(() => {
+    if (!held || held.start !== start || held.trend.word !== selected) return live;
+    const same = (t: Trend) => trendKey(t.word) === trendKey(held.trend.word);
+    const row = live.filter(t => !same(t));
+    const current = live.find(same) ?? held.trend;
+    row.splice(held.index, 0, { ...current, word: selected });
+    return row;
+  }, [live, held, selected, start]);
   const { mentions, coverageStart } = useCaptionMentions(trends, captions, programme);
   const order = trends.map(t => t.word).join("|");
 
@@ -500,6 +522,7 @@ function App() {
   // Cheap enough to run on the 1s clock — this is what makes a handover flip
   // on time even though the grid itself is only polled every few minutes.
   const { onAir, nextUp } = useMemo(() => broadcastsAt(programmes, now), [programmes, now]);
+  const transcript = useCaptionHistory(captions, onAir, now);
 
   // Use the same shared room evidence for first names and the map.
   const memoryRef = useRef<TopicMemory | null>(null);
@@ -515,7 +538,8 @@ function App() {
   }
   const room = memoryRef.current;
   // Keep the caption index warm while new posts mention the same people.
-  const guestKey = useMemo(() => discussedGuests(onAir, room, live).join("\n"), [onAir, room, live]);
+  const guestKey = useMemo(() => discussedGuests(onAir, room, live, recentCaptions(transcript, Date.now())).join("\n"),
+    [onAir, room, live, transcript]);
   const programme = useMemo(() => programmeHints(onAir, programmes, guestKey ? guestKey.split("\n") : []),
     [onAir, programmes, guestKey]);
   // The verdict belongs only to the lead presenter, even on broadcasts with multiple co-hosts.
@@ -569,7 +593,7 @@ function App() {
   }, [host]);
   const exHostActive = exHost && exHost.until > now && (!host || exHost.h.display !== host.display) ? exHost.h : null;
 
-  const trends = useTrends(live, captions, corpus, memoryRef, programme);
+  const trends = useTrends(live, transcript, corpus, memoryRef, programme);
   const [graph, setGraph] = useState<TopicGraph>({ nodes: [], links: [] });
   const { reader, conversation, hold, arrivals, pause, read, resume, goToFeed } = useReadingFeed(live, trends, graph);
   const comments = hold?.comments ?? live;
@@ -744,7 +768,7 @@ function App() {
           <OnAir programme={onAir} next={nextUp} now={now} />
           <Captions lines={captions} now={now} />
           <Trends trends={trends} filter={filter} onToggle={toggleFilter} emoji={emoji}
-            now={now} programme={programme} captions={captions} />
+            now={now} programme={programme} captions={transcript} />
           <div ref={conversation} className="conversation" data-view={mobileRoom ? "room" : "feed"}>
             <div className="feed-tools">
               <div className="feed-tools__row">

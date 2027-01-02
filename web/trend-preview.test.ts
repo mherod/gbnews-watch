@@ -40,6 +40,7 @@ test("browsing pins a particular broadcast time until the reader dismisses or ch
   for (const type of ["leave", "hover", "focus"] as const) {
     expect(trendPreview(reading, { type, word: "EU" })).toBe(reading);
   }
+  expect(trendPreview(reading, { type: "hover", word: "NHS" })).toBe(reading);
   const switched = trendPreview(reading, { type: "toggle", word: "NHS" });
   expect(switched?.at).toBeUndefined();
   expect(trendPreview(switched, select)).toBe(switched);

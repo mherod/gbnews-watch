@@ -29,6 +29,7 @@ export function TrendChip({
   trend, active, open, mentions, coverageStart, selectedAt, dispatchPreview, move, programme, now, onToggle,
 }: Props) {
   const { word, recent, hint } = trend;
+  const speechOnly = trend.source === "captions" && recent === 0;
   const programmeTitle = programme?.title;
   const caption = mentions.at(-1);
   const matched = trend.caption?.at === caption?.at ? trend.caption?.topic : undefined;
@@ -74,7 +75,9 @@ export function TrendChip({
     if (event.key !== "Tab") return;
     const controls = Array.from(tip.current?.querySelectorAll<HTMLElement>("input, button, .broadcast-video") ?? [])
       .flatMap(item => item.matches(".broadcast-video") ? replayFrame.current?.querySelector("iframe") ?? [] : item);
-    const order = [icon.current, ...controls, filter.current];
+    const nextChip = icon.current?.parentElement?.nextElementSibling;
+    const order = [icon.current, ...controls, filter.current ??
+      (nextChip instanceof HTMLButtonElement ? nextChip : nextChip?.querySelector("button"))];
     const from = order.findIndex(element => element === event.target);
     if (from < 0) return;
     const next = order[from + (event.shiftKey ? -1 : 1)];
@@ -145,6 +148,10 @@ export function TrendChip({
     position();
     const size = new ResizeObserver(position);
     size.observe(box);
+    size.observe(anchor);
+    // Removing a neighbouring topic can move the anchor without resizing it.
+    const track = anchor.closest(".trends__track");
+    if (track) size.observe(track);
     const visible = new IntersectionObserver(([entry]) => {
       if (!entry?.isIntersecting) hide();
     });
@@ -200,17 +207,21 @@ export function TrendChip({
         onPointerLeave={open ? leave : undefined}
       >
         {caption && (
-          <button className="trends__caption" ref={icon}
-            aria-label={`Live caption for ${word}, ${mentions.length} on-air ${mentions.length === 1 ? "mention" : "mentions"}${scope}`}
+          <button className="trends__caption" ref={icon} data-speech-only={speechOnly || undefined}
+            aria-label={`Live caption for ${word}, ${mentions.length} on-air ${mentions.length === 1 ? "mention" : "mentions"}${scope}${speechOnly ? ", show quotes" : ""}`}
             aria-controls={id} aria-expanded={open} aria-describedby={id + "-quote"}
             aria-keyshortcuts={multiple ? "ArrowLeft ArrowRight" : undefined}
             onPointerEnter={e => { if (e.pointerType === "mouse") preview("hover"); }}
             onClick={() => preview("toggle")}>
             <Icon name="captions" size={17} />
             <span>{mentions.length}</span>
+            {speechOnly && <>
+              <span className="trends__subject">{word}</span>
+              <span className="trends__origin">On air</span>
+            </>}
           </button>
         )}
-        <button
+        {!speechOnly && <button
           ref={filter}
           className={hint ? "trends__chip trends__chip--host" : "trends__chip"}
           aria-pressed={active}
@@ -220,7 +231,7 @@ export function TrendChip({
         >
           {!caption && hint && <Icon name={hint === "Presenter" ? "mic" : "tv"} size={15} />}
           {word} <span>{move ?? recent}</span>
-        </button>
+        </button>}
       </span>
       {shown && excerpt && createPortal(
         <div className="caption-tip" ref={tip} role={interactive ? "group" : "tooltip"} id={id} hidden={!open}

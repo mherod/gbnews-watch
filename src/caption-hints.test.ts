@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { programmeHints } from "./programme-hints";
+import { discussedGuests, programmeHints } from "./programme-hints";
 import {
   captionMentions, captionMentionsByTrend, computeTrends, createCaptionSearch, mergeStickyTrends,
   termRegex, type StickyEntry,
@@ -14,11 +14,12 @@ const posts = (...bodies: string[]) => bodies.map((body, i) => ({
 }));
 const rank = (comments: ReturnType<typeof posts>, ...captions: CaptionLine[]) =>
   computeTrends(comments, now, { minTrends: 0, limit: 12, captions });
-const listing = (age: number) => programmeHints({
+const slot = (age: number) => ({
   title: "Evening Live", date: "2027-01-01", start: time(age), end: time(-3600),
-  presenters: ["Cristo Foufas"], type: "Live", description: "", image: null,
+  presenters: ["Cristo Foufas"], type: "Live" as const, description: "", image: null,
   showSectionId: null, presenterSectionIds: [],
-}, [])!;
+});
+const listing = (age: number) => programmeHints(slot(age), [])!;
 
 test("a named subject wins a tie without borrowing mentions or overwhelming a broader discussion", () => {
   const comments = posts("EU", "EU", "NHS", "NHS", "BBC", "BBC", "BBC");
@@ -33,13 +34,139 @@ test("a named subject wins a tie without borrowing mentions or overwhelming a br
     .toEqual(["BBC", "NHS"]);
 });
 
-test("subtitles alone, filler, and one viewer repeating a topic cannot make a trend", () => {
+test("a short burst of speech and one viewer repeating it are not independent evidence", () => {
   const lines = [cue("Use the NHS", 6), cue("How far can the NHS go?")];
   const repeated = posts("NHS", "NHS").map(c => ({ ...c, authorUuid: "same" }));
   for (const rows of [[], posts("NHS"), repeated, posts("use", "uses", "far", "Far")]) {
     expect(rank(rows, ...lines)).toEqual([]);
     expect(computeTrends(rows, now, { captions: lines })).toEqual(computeTrends(rows, now));
   }
+});
+
+test("separate on-air mentions can start a topic without inventing viewer activity", () => {
+  const lines = [
+    cue("The opening statement by Mr Trump.", 600),
+    cue("President Trump spoke to reporters.", 73),
+    cue("A decision by Donald J. Trump.", 20),
+    cue("Ivanka Trump was there.", 9),
+  ];
+  const programme = listing(900);
+  const topics = computeTrends([], now, { programme, captions: lines, minTrends: 0 });
+  expect(topics).toHaveLength(1);
+  expect(topics[0]).toMatchObject({ word: "Donald Trump", source: "captions", recent: 0, prior: 0, authors: 0 });
+  expect(topics[0]?.caption?.excerpt.match).toBe("Donald J. Trump");
+  expect(captionMentionsByTrend(topics, lines, programme).get("Donald Trump")?.map(m => m.excerpt.match))
+    .toEqual(["Mr Trump", "President Trump", "Donald J. Trump"]);
+  expect(computeTrends([], now, { programme: listing(45), captions: lines })).toEqual([]);
+  expect(computeTrends([], now + 120_000, { programme, captions: lines })).toEqual([]);
+  const sticky = new Map<string, StickyEntry>();
+  expect(mergeStickyTrends(topics, sticky, now)).toEqual(topics);
+  expect(mergeStickyTrends([], sticky, now + 120_000)).toEqual([]);
+});
+
+test("a spoken phrase can span cues and keeps its words together when viewers join", () => {
+  const speech = [
+    cue("Household energy", 98), cue("bills are rising.", 96),
+    cue("Your energy bill could change.", 61), cue("What happens to energy bills?", 12),
+  ];
+  const alone = rank([], ...speech);
+  expect(alone.map(t => t.word)).toEqual(["energy bills"]);
+  expect(alone[0]?.caption?.excerpt.match).toBe("energy bills");
+  expect(captionMentions(alone[0]!.caption!, speech)).toHaveLength(3);
+  const one = rank(posts("My energy bill"), ...speech);
+  expect(one).toHaveLength(1);
+  expect(one[0]).toMatchObject({ source: "captions", recent: 1, authors: 1 });
+  expect(termRegex(one[0]!.word, one[0]!.pattern).test("My energy bill")).toBe(true);
+  const both = rank(posts("energy bills", "energy bills"), ...speech);
+  expect(both).toHaveLength(1);
+  expect(both[0]).toMatchObject({ word: "energy bills", recent: 2, authors: 2 });
+  expect(both[0]?.source).toBeUndefined();
+  expect(both[0]?.caption).toBeDefined();
+});
+
+test("avoid transcript echoes, programme handovers, adverts, greetings and filler", () => {
+  const repeated = (s: string) => [cue(s, 65), cue("Another matter.", 48), cue(s, 24), cue(s)];
+  for (const phrase of ["Labour", "energy bills", "Thank you very much", "Welcome back to GB News"]) {
+    expect(rank([], ...repeated(phrase))).toEqual([]);
+  }
+  expect(rank([], cue("Use it as far as possible.", 90), cue("We use it every day.", 60),
+    cue("How far can we go?", 32), cue("Use it. How far is it?"))).toEqual([]);
+  expect(rank([], cue("Welcome to GB News.", 93), cue("We are GB News, the champion of Britain.", 45),
+    cue("UK only. Standard network rates apply.", 28), cue("UK only. Terms and conditions apply."))).toEqual([]);
+  expect(rank([], cue("New EU rules.", 121), cue("The EU vote.", 23), cue("EU leaders.", -2))).toEqual([]);
+  expect(rank([], cue("Get behind the headlines with Choppers", 73),
+    cue("Political Podcast. Join me Christopher Hope", 70),
+    cue("Choppers political podcast available now", 24), cue("on all platforms.", 21))).toEqual([]);
+});
+
+test("an alternating subtitle spelling keeps the party and its timeline together", () => {
+  const lines = [
+    cue("Last year Labour raised them.", 73), cue("Under a Labor government.", 45),
+    cue("They rely on manual labor.", 24), cue("The Australian Labor Party.", 8),
+  ];
+  const trends = rank(posts("Labor policy", "Hard labor"), ...lines);
+  expect(trends).toHaveLength(1);
+  expect(trends[0]).toMatchObject({ word: "Labour", source: "captions", recent: 1, authors: 1 });
+  expect(captionMentionsByTrend(trends, lines, listing(900)).get("Labour")?.map(m => m.excerpt.match))
+    .toEqual(["Labour", "Labor"]);
+});
+
+test("strong discussion keeps the lead and a spoken topic is discoverable in a full row", () => {
+  const rows = posts("BBC", "BBC", "BBC", "NHS", "NHS", "EU", "EU", "Ofcom", "Ofcom");
+  const lines = [cue("Reacting to Brexit.", 65), cue("The Brexit talks.", 30), cue("Since Brexit.")];
+  const fresh = computeTrends(rows, now, { limit: 4, captions: lines, minTrends: 0 });
+  const strip = mergeStickyTrends(fresh, new Map(), now, { display: 3 });
+  expect(strip[0]?.word).toBe("BBC");
+  expect(strip.filter(t => t.source === "captions").map(t => t.word)).toEqual(["Brexit"]);
+  expect(strip).toHaveLength(3);
+});
+
+test("a programme can discuss both a named viewer topic and a different relative on air", () => {
+  const lines = [
+    cue("A statement by Donald Trump Jr.", 72), cue("Trump Junior is expected to speak.", 22),
+    cue("Mr Trump arrived.", 20), cue("Donald Trump was elected.", 4),
+  ];
+  const separate = rank([], ...lines);
+  expect(separate.map(t => t.word).sort()).toEqual(["Donald Trump", "Donald Trump Jr"]);
+  const topics = rank(posts("Mr Trump", "President Trump"), ...lines);
+  expect(topics.map(t => [t.word, t.recent])).toEqual([["Donald Trump", 2], ["Donald Trump Jr", 0]]);
+  expect(rank(posts("Trump", "Mr Trump"), ...lines.slice(0, 2)).map(t => t.word))
+    .toEqual(["Donald Trump", "Donald Trump Jr"]);
+  const history = captionMentionsByTrend(topics, lines, listing(900));
+  expect(history.get("Donald Trump")).toHaveLength(2);
+  expect(history.get("Donald Trump Jr")).toHaveLength(2);
+});
+
+test("a guest named across two cues can trend from a later first name before anyone comments", () => {
+  const show = slot(150);
+  const speech = [cue("Our guest is Tobias", 91), cue("Elwood.", 88), cue("Thank you, Tobias.", 8)];
+  const names = discussedGuests(show, null, [], speech);
+  expect(names).toEqual(["Tobias Ellwood"]);
+  const programme = programmeHints(show, [], names);
+  const topics = computeTrends([], now, { programme, captions: speech });
+  expect(topics.map(t => t.word)).toEqual(["Tobias Ellwood"]);
+  expect(captionMentionsByTrend(topics, speech, programme).get("Tobias Ellwood")?.map(m => m.excerpt.match))
+    .toEqual(["Tobias Elwood", "Tobias"]);
+  expect(discussedGuests(show, null, [], [cue("Tobias Elwood.", 170), speech[2]!])).toEqual([]);
+  expect(discussedGuests(show, null, [], [cue("Tobias", 120), cue("Elwood.", 88)])).toEqual([]);
+  expect(discussedGuests(show, null, [], [...speech, cue("A word from Tobias Jones.")])).toEqual([]);
+});
+
+test("specific subjects can start a trend but a station promo or calendar cannot", () => {
+  const cues = [
+    cue("Pensions and inflation.", 100), cue("The cost of living is rising.", 89),
+    cue("Borrowing and inflation are linked.", 71), cue("Others face a higher cost of living.", 43),
+    cue("Figures for inflation are due.", 19),
+  ];
+  expect(rank([], ...cues).map(t => t.word).sort()).toEqual(["cost of living", "inflation"]);
+  expect(computeTrends([], now, { captions: cues, captionTopics: false })).toEqual([]);
+  const promo = [
+    cue("Welcome to GB", 104), cue("News, the champion of Britain.", 101),
+    cue("Take part in our bonus draw this January.", 81),
+    cue("Our January bonus draw closes on Sunday.", 48),
+    cue("The next bonus draw will be this Sunday in January.", 16),
+  ];
+  expect(rank([], ...promo)).toEqual([]);
 });
 
 test("the server never boosts greetings, reactions or station idents hidden by the dashboard", () => {

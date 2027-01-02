@@ -915,7 +915,7 @@ export function canonicalizeTrends(mem: TopicMemory, trends: readonly Trend[]): 
     }
     // A recognised entity or programme phrase is already a complete
     // identity. A longer remembered greeting cannot supply a better label.
-    if (t.hint === "Presenter" || t.hint === "Programme title" || entityPattern(t.word)) {
+    if (t.source === "captions" || t.hint === "Presenter" || t.hint === "Programme title" || entityPattern(t.word)) {
       out.push(t);
       continue;
     }

@@ -1,6 +1,7 @@
 import { canonicalTopic, entityPattern, guestFirstNamePattern, guestFirstNames, matchEntityAt } from "./entities";
 import type { MemoryNode, TopicMemory } from "./memory";
 import type { Programme, WireProgramme } from "./schedule";
+import type { CaptionLine } from "./wire";
 import { canStandAlone, isContentWord, normalize, stripNonProse, termRegex, TOPIC_TOKEN } from "./trending";
 
 type Slot = Programme | WireProgramme;
@@ -24,7 +25,8 @@ function matchesFirstName(name: string, token: RegExpExecArray) {
 
 /** A full name in this slot or an established room topic can identify a
  * guest. Another person sharing the name makes the short form unsafe. */
-export function discussedGuests(slot: Slot | undefined, room: TopicMemory | null, comments: readonly { body: string; postedAt: string }[]) {
+export function discussedGuests(slot: Slot | undefined, room: TopicMemory | null,
+  comments: readonly { body: string; postedAt: string }[], speech: readonly CaptionLine[] = []) {
   const guests: string[] = [];
   if (!slot) return guests;
   const start = time(slot.start), end = time(slot.end);
@@ -32,6 +34,16 @@ export function discussedGuests(slot: Slot | undefined, room: TopicMemory | null
     const at = Date.parse(c.postedAt);
     return start <= at && at < end;
   }).map(c => c.body);
+  // An introduction often wraps onto the next line. Never complete a name
+  // with the first words after a pause or across a programme handover.
+  let previous = -Infinity;
+  for (const cue of speech) {
+    const at = Date.parse(cue.at);
+    if (!(at >= start && at < end && at > previous)) continue;
+    if (at - previous > 6_000) current.push(cue.text);
+    else current[current.length - 1] += " " + cue.text;
+    previous = at;
+  }
   // Use the same longest-name match as the trend counter. In particular,
   // "Donald Trump Jr" is evidence against treating "Donald" as his father.
   const evidence = [slot.description, ...current].map(text => {

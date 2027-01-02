@@ -1,19 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ProgrammeHints } from "../src/programme-hints";
+import type { WireProgramme } from "../src/schedule";
 import { captionMentionsByTrend, createCaptionSearch, type Trend } from "../src/trending";
 import { CAPTION_WINDOW_MS, mergeCaptionHistory, type CaptionLine } from "../src/wire";
 
-/** One backfill per programme serves the whole row. The live socket or health
- * poll supplies new speech. Recover missed cues after a long disconnection. */
-export function useCaptionMentions(trends: Trend[], lines: CaptionLine[], programme: ProgrammeHints) {
+/** One programme backfill for both discovery and browsing. A cold relay
+ * may have only the last few seconds of the current two-minute window. */
+export function useCaptionHistory(lines: CaptionLine[], onAir: WireProgramme | undefined, clock: number) {
   const [history, setHistory] = useState<CaptionLine[]>([]);
-  const search = useMemo(createCaptionSearch, []);
-  const start = programme?.start, end = programme?.end;
-  const shouldLoad = !!programme || trends.some(t => t.caption);
+  const slot = useMemo(() => onAir && ({ start: Date.parse(onAir.start), end: Date.parse(onAir.end) }),
+    [onAir?.start, onAir?.end]);
+  const shouldLoad = !!slot || lines.length > 0;
   const lastCue = useRef<number>(0);
   const [reconnect, setReconnect] = useState(0);
   // An unlisted programme still uses the rolling fallback, even in silence.
-  const fallbackTick = programme ? undefined : trends;
+  const fallbackTick = slot ? undefined : Math.floor(clock / 4000);
 
   useEffect(() => {
     const now = Date.now();
@@ -24,16 +25,15 @@ export function useCaptionMentions(trends: Trend[], lines: CaptionLine[], progra
       lastCue.current = at;
     }
     setHistory(previous => {
-      const next = mergeCaptionHistory(previous, lines, now, programme);
+      const next = mergeCaptionHistory(previous, lines, now, slot);
       const unchanged = next.length === previous.length && next.every((line, i) =>
         line.at === previous[i]!.at && line.text === previous[i]!.text);
       return unchanged ? previous : next;
     });
-  }, [lines, programme, fallbackTick]);
+  }, [lines, slot, fallbackTick]);
 
   useEffect(() => {
     if (!shouldLoad) return;
-    const slot = start !== undefined && end !== undefined ? { start, end } : undefined;
     const controller = new AbortController();
     let retry: ReturnType<typeof setTimeout>;
     const load = async () => {
@@ -43,7 +43,7 @@ export function useCaptionMentions(trends: Trend[], lines: CaptionLine[], progra
         if (!response.ok) throw new Error("No caption history");
         const { captions, programmeStart, retry: incomplete } = await response.json();
         if (controller.signal.aborted) return;
-        if (!Array.isArray(captions) || (slot && programmeStart != null && programmeStart !== start)) {
+        if (!Array.isArray(captions) || (slot && programmeStart != null && programmeStart !== slot.start)) {
           throw new Error("Invalid or stale caption history");
         }
         const now = Date.now();
@@ -59,8 +59,13 @@ export function useCaptionMentions(trends: Trend[], lines: CaptionLine[], progra
       controller.abort();
       clearTimeout(retry);
     };
-  }, [shouldLoad, start, end, reconnect]);
+  }, [shouldLoad, slot, reconnect]);
 
+  return history;
+}
+
+export function useCaptionMentions(trends: Trend[], history: CaptionLine[], programme: ProgrammeHints) {
+  const search = useMemo(createCaptionSearch, []);
   const mentions = useMemo(() => captionMentionsByTrend(trends, history, programme, search),
     [trends, history, programme, search]);
   // Allow for an opening sting or a short delay in the first subtitle.

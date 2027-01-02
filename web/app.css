@@ -462,6 +462,19 @@ h1 em { font-weight: 640; }
   border-left: 0;
   padding-left: 0.55rem;
 }
+.trends__caption[data-speech-only] {
+  border: 1px solid var(--rule);
+  border-radius: 2rem;
+  padding-inline: 0.75rem;
+}
+.trends__caption[data-speech-only]::after { display: none; }
+.trends__subject {
+  margin-inline: 0.25rem 0.125rem;
+  font-size: var(--small);
+  font-weight: 540;
+  color: var(--copy);
+}
+.trends__origin { color: var(--muted); font-size: var(--label); font-weight: 500; }
 .trends__caption[aria-expanded="true"] {
   background: color-mix(in srgb, var(--accent) 10%, var(--panel));
 }

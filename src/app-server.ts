@@ -364,8 +364,10 @@ export function startCommentServer(options: CommentServerOptions): CommentServer
       const corpus = corpusFromJson(corpusJson);
       const now = Date.now();
       const slot = onAirAt(grid, new Date(now));
-      const programme = programmeHints(slot, grid, discussedGuests(slot, roomMemory, recent));
-      const trends = computeTrends(recent, now, { limit: 8, minTrends: 0, corpus, programme, captions: spoken });
+      const programme = programmeHints(slot, grid, discussedGuests(slot, roomMemory, recent, recentCaptions(spoken, now)));
+      const trends = computeTrends(recent, now, {
+        limit: 8, minTrends: 0, corpus, programme, captions: spoken, captionTopics: false,
+      });
       reinforceMemory(roomMemory, recent.map((c) => ({ ...c, id: c.uuid })), trends, now, {
         knownPhrases: corpus.phrases,
         onAir: programme?.title,
