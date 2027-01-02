@@ -517,6 +517,23 @@ test("restoring presenter aliases unifies the voices and redirects related topic
   expect(trends[0]?.word).toBe("Cristo Foufas");
 });
 
+test("saved Lis spellings merge with their links without inheriting the common noun list", () => {
+  const old = emptyMemory(NOW);
+  for (const label of ["Lis", "Liss", "Jonathan List", "list", "BBC"]) {
+    old.nodes[label.toLowerCase()] = {
+      label, weight: label === "list" ? 80 : 3, authors: [label], sentSum: 0, sentCount: 0, lastSeen: NOW,
+    };
+  }
+  old.edges[edgeKey("liss", "bbc")] = { weight: 4, lastSeen: NOW };
+  const restored = deserializeMemory(serializeMemory(old), NOW);
+  expect(restored.nodes["jonathan lis"]).toMatchObject({ label: "Jonathan Lis", weight: 3 });
+  expect(restored.nodes["jonathan lis"]?.authors).toHaveLength(3);
+  expect(restored.nodes.list?.weight).toBe(80);
+  expect(Object.keys(restored.edges)).toEqual([edgeKey("jonathan lis", "bbc")]);
+  const trends = canonicalizeTrends(restored, [t("Liss"), t("List"), t("Jonathan Lis")]);
+  expect(trends.map(trend => trend.word)).toEqual(["Jonathan Lis"]);
+});
+
 test("a lone old spelling migrates before a full-name topic exists", () => {
   const old = emptyMemory(NOW);
   old.nodes.christo = { label: "Christo", weight: 2, authors: ["a"], sentSum: 0, sentCount: 0, lastSeen: NOW };

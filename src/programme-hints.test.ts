@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { registerPresenterEntities } from "./entities";
 import { canonicalizeTrends, emptyMemory, reinforceMemory } from "./memory";
 import { programmeHints } from "./programme-hints";
 import type { WireProgramme } from "./schedule";
@@ -129,6 +130,18 @@ test("a billed presenter keeps their curated aliases and their own mention count
   expect(ranked).toHaveLength(1);
   expect(ranked[0]).toMatchObject({ word: "Cristo Foufas", hint: "Presenter", recent: 3 });
   expect(termRegex(ranked[0]!.word, ranked[0]!.pattern).test("Christo")).toBe(true);
+});
+
+test("a schedule spelling cannot split the guest or register his first name globally", () => {
+  registerPresenterEntities(["Jonathan List"]);
+  const hints = programmeHints({ ...special, presenters: ["Jonathan List"] }, [])!;
+  const rows = comments("Jonathan", "Liss", "Jonathan List", "Lis", "the waiting list");
+  const trends = computeTrends(rows, now, { ...opts, programme: hints });
+  const [guest] = canonicalizeTrends(emptyMemory(now), trends);
+  expect(guest).toMatchObject({ word: "Jonathan Lis", hint: "Presenter", recent: 4 });
+  const filter = termRegex(guest!.word, guest!.pattern);
+  expect(rows.filter(c => filter.test(c.body))).toHaveLength(4);
+  expect(computeTrends(rows, now, opts).find(t => t.word === "Jonathan Lis")?.recent).toBe(3);
 });
 
 test("a previous comment cannot teach a new programme's abbreviation or gain its attribution", () => {

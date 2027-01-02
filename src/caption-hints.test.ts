@@ -60,6 +60,18 @@ test("spoken aliases use the same identity and case checks as the comments", () 
   });
 });
 
+test("the Lis timeline preserves the spoken variants and skips ordinary lists", () => {
+  const lines = [
+    cue("Joining us is Jonathan", 730), cue("List from the studio.", 727),
+    cue("Liss disagrees.", 52), cue("List is back.", 30),
+    cue("The waiting list is growing.", 12), cue("List of speakers.", 4),
+  ];
+  const [guest] = rank(posts("Lis", "Liss"), ...lines);
+  expect(guest).toMatchObject({ word: "Jonathan Lis", recent: 2, caption: { at: now - 30_000 } });
+  expect(captionMentions(guest!.caption!, lines, listing(900)).map(m => m.excerpt.match))
+    .toEqual(["Jonathan List", "Liss", "List"]);
+});
+
 test("the excerpt follows the latest matching words, even across multiple subtitle lines", () => {
   const [topic] = rank(posts("EU", "EU"),
     cue("EU leaders met yesterday.", 13), cue("Next, the European", 7),

@@ -604,8 +604,11 @@ export function consolidateMemory(mem: TopicMemory, opts: MemoryOptions = {}): T
 function mergeAliases(mem: TopicMemory) {
   const target = new Map<string, string>();
   for (const [id, node] of Object.entries(mem.nodes)) {
-    const label = canonicalTopic(id);
-    if (label === id) continue;
+    // The id is always lowercase. Only the saved spelling can distinguish
+    // the surname "List" from the everyday word "list".
+    const original = node.label ?? id;
+    const label = canonicalTopic(original);
+    if (label === original) continue;
     const key = label.toLowerCase();
     if (id !== key) {
       target.set(id, key);
@@ -884,8 +887,8 @@ export function canonicalizeTrends(mem: TopicMemory, trends: readonly Trend[]): 
   const out: Trend[] = [];
 
   for (const t of trends) {
-    const billing = canonicalTopic(t.word.toLowerCase());
-    if (billing !== t.word.toLowerCase()) {
+    const billing = canonicalTopic(t.word);
+    if (billing !== t.word) {
       out.push({ ...t, word: billing, pattern: entityPattern(billing) });
       continue;
     }

@@ -27,6 +27,8 @@ export interface EntityAlias {
   text: string;
   /** Must appear Capitalised in the comment to count (disambiguates common words). */
   requireCaps?: boolean;
+  /** Sticky matcher for a single word. Reuse its source in filters and highlights. */
+  guard?: RegExp;
 }
 
 export interface Entity {
@@ -41,6 +43,19 @@ export interface Entity {
 
 /** Convenience: an alias that only counts when Capitalised. */
 const caps = (text: string): EntityAlias => ({ text, requireCaps: true });
+
+// Reject noun phrases ("the waiting LIST") and imperatives ("List the
+// reasons"). Filters combine aliases under /i, so keep the initial capital
+// local to this spelling. Older browsers still get the context checks.
+const listAsName = (() => {
+  const before = String.raw`(?<!\b(?:a|the|this|that|my|your|our|their|his|her|its|any|shopping|waiting|mailing|guest|wish|bucket|short|long|full|please)[\s-]+)`;
+  const after = String.raw`\b(?!\s+(?:of|the|all|some|your|any|these|those|them|every|a|one|two|three|\d+)\b)`;
+  try {
+    return new RegExp(before + "(?-i:L)ist" + after, "iy");
+  } catch {
+    return new RegExp(before + "list" + after, "iy");
+  }
+})();
 
 export const BOILERPLATE_STEMS = new Set([
   "gbnews",
@@ -182,6 +197,16 @@ export const ENTITIES: Entity[] = [
       { text: "cristo" }, { text: "christo" }, { text: "cristos" }, { text: "christos" },
     ],
   },
+  {
+    canonical: "Jonathan Lis",
+    category: "other",
+    mergeTopics: true,
+    aliases: [
+      { text: "jonathan lis" }, { text: "jonathan liss" }, { text: "jonathan list" },
+      { text: "jonathon lis" }, { text: "jonathon liss" }, { text: "jonathon list" },
+      { text: "mr list" }, { text: "lis" }, { text: "liss" }, { ...caps("list"), guard: listAsName },
+    ],
+  },
   { canonical: "Patrick Christys", category: "other", aliases: [{ text: "patrick christys" }, caps("christys")] },
   { canonical: "Tom Harwood", category: "other", aliases: [{ text: "tom harwood" }, caps("harwood")] },
   { canonical: "Eamonn Holmes", category: "other", aliases: [{ text: "eamonn holmes" }, caps("eamonn")] },
@@ -210,6 +235,7 @@ const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 interface AliasEntry {
   canonical: string;
   requireCaps: boolean;
+  guard?: RegExp;
 }
 
 const SINGLE = new Map<string, AliasEntry>();
@@ -227,7 +253,7 @@ function indexEntity(e: Entity): void {
   for (const a of e.aliases) {
     const key = a.text.trim().toLowerCase();
     const parts = key.split(/\s+/);
-    const entry: AliasEntry = { canonical: e.canonical, requireCaps: !!a.requireCaps };
+    const entry: AliasEntry = { canonical: e.canonical, requireCaps: !!a.requireCaps, guard: a.guard };
     if (parts.length === 1) {
       // Last writer wins; the synthesized list is de-conflicted so a single
       // alias never legitimately points at two canonicals.
@@ -241,7 +267,8 @@ function indexEntity(e: Entity): void {
   // Longest form first so a multi-word alias wins over a bare word in highlights.
   PATTERNS.set(
     e.canonical,
-    [...forms].sort((a, b) => b.length - a.length).map(s => escapeRegex(s).replaceAll(" ", wordGap)).join("|"),
+    [...forms].sort((a, b) => b.length - a.length)
+      .map(s => SINGLE.get(s)?.guard?.source ?? escapeRegex(s).replaceAll(" ", wordGap)).join("|"),
   );
 }
 
@@ -276,7 +303,7 @@ export function registerPresenterEntities(names: readonly string[]): void {
     const key = name.toLowerCase();
     if (registeredPresenters.has(key)) continue;
     registeredPresenters.add(key);
-    if (PATTERNS.has(name)) continue; // hand-curated above
+    if (PATTERNS.has(name) || TOPIC_ALIASES.has(key)) continue; // hand-curated above
     const aliases: EntityAlias[] = [{ text: key }];
     const surname = key.split(" ").pop()!;
     if (surname.length >= 3 && !AMBIGUOUS_SURNAMES.has(surname) && !SINGLE.has(surname)) {
@@ -331,16 +358,22 @@ export function matchEntityAt(tokens: readonly string[], i: number, matches?: re
   }
 
   const s = SINGLE.get(lower0) ?? SINGLE.get(entityStem(lower0));
-  if (s && (!s.requireCaps || cap0)) return { canonical: s.canonical, length: 1 };
-
-  return null;
+  if (!s || (s.requireCaps && !cap0)) return null;
+  if (s.guard) {
+    const token = matches?.[i];
+    s.guard.lastIndex = token?.index ?? (i ? tokens.slice(0, i).join(" ").length + 1 : 0);
+    if (!s.guard.test(token?.input ?? tokens.join(" "))) return null;
+  }
+  return { canonical: s.canonical, length: 1 };
 }
 
 /** Relabel only a complete alias. Older trend detectors sometimes saved
  * salutations such as "Love Cristo" as part of the presenter's name. */
 export function canonicalTopic(label: string): string {
-  const key = label.trim().toLowerCase().replace(/\s+/g, " ").replace(/['’]s$/, "");
-  return TOPIC_ALIASES.get(key) ?? TOPIC_ALIASES.get(key.replace(/^(?:love|hi|hello|thanks|evening) /, "")) ?? label;
+  const name = label.trim().replace(/\s+/g, " ").replace(/['’]s$/i, "").replace(/^(?:love|hi|hello|thanks|evening) /i, "");
+  const key = name.toLowerCase();
+  if (SINGLE.get(key)?.requireCaps && !startsUppercase(name)) return label;
+  return TOPIC_ALIASES.get(key) ?? label;
 }
 
 /** Regex-source alternation of every form of an entity, for highlight/filter. */

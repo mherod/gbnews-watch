@@ -687,6 +687,26 @@ test("Cristo and Christo count once per comment and filter as one presenter", ()
   for (const other of ["Christopher Hope", "Patrick Christys", "Cristobal", "Christology"]) expect(re.test(other)).toBe(false);
 });
 
+test("Lis, Liss and name-like List mentions share one count and comment filter", () => {
+  const names = [
+    "Jonathan Lis", "Liss", "List", "Lis", "Mr List", "JONATHAN LIST", "mr list again",
+    "jonathan liss", "Jonathon List", "Liss’s point", "List's answer", "I agree with List",
+    "LIST is back", "Liss or Lis or List?", "Jonathan Lis read the list",
+  ];
+  const ordinary = [
+    "list", "the waiting list", "THE SHOPPING LIST", "The List is ready", "my list of topics",
+    "List of guests", "List the reasons", "List 3 examples", "Lists", "Listen", "bliss", "Jonathan alone",
+  ];
+  const rows = [...names, ...ordinary].map((body, i) => c(body, { author: String(i) }));
+  const trends = computeTrends(rows, NOW);
+  const person = trends.find(t => t.word === "Jonathan Lis")!;
+  expect(person).toMatchObject({ recent: names.length, authors: names.length });
+  expect(trends.some(t => /^(?:lis|liss|list|jonathan|jonathon)$/i.test(t.word))).toBe(false);
+  const re = termRegex(person.word, person.pattern);
+  expect(rows.filter(row => re.test(row.body)).map(row => row.body)).toEqual(names);
+  expect(computeTrends(fromMany("waiting list", 4), NOW).map(t => t.word)).toContain("waiting list");
+});
+
 test("a lowercase ambiguous alias does not conjure an entity", () => {
   const trends = computeTrends(fromMany("we need reform of the system", 3), NOW, { minTrends: 1 });
   expect(trends.some((t) => t.word === "Reform UK")).toBe(false); // lowercase 'reform' is the verb

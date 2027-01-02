@@ -206,7 +206,7 @@ const phraseOnly = new Set((
   "big small little huge high low new old real same first last latest main " +
   "far farther further near left right better worse best worst less extra straight away " +
   "hundred thousand million billion " +
-  "use used set talking start bring brought stay started went absolute interesting wonder"
+  "use used set talking start bring brought stay started went absolute interesting wonder list"
 ).split(" ").map(normalize));
 
 export function canStandAlone(stem: string) {

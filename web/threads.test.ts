@@ -72,6 +72,17 @@ test("a matching reply retains its parent for emoji, person and programme filter
   expect(thread!.root?.uuid).toBe("a");
 });
 
+test("replies under either guest spelling share a tag and exclude unrelated lists", () => {
+  const threads = groupThreads([
+    post("a", 30, "Any thoughts?"), post("b", 20, "I agree with List", "a"),
+    post("c", 10, "Liss has a point", "a"), post("d", 5, "Read the waiting list"),
+  ], now);
+  const index = topicIndex([], empty, threads);
+  const guest = index.find(t => t.label === "Jonathan Lis")!;
+  expect(threads.filter(t => threadMatches(t, guest.label, guest.re)).map(t => t.id)).toEqual(["a"]);
+  expect(threadTopics(threads.find(t => t.id === "a")!, index).map(t => t.label)).toEqual(["Jonathan Lis"]);
+});
+
 test("prefer co-mentions to other replies and learned links, excluding topics with no current result", () => {
   const rows = [post("a", 50, "Christo talking about the BBC this morning"),
     post("b", 10, "Scotland is looking great", "a"), post("c", 7, "NHS")];
