@@ -586,6 +586,80 @@ describe("createScheduleSupplier", () => {
   });
 });
 
+test("the first room polls share the restore and never replace the map with a boot placeholder", async () => {
+  const source = controllableSource();
+  const snapshot = Promise.withResolvers<string | null>();
+  let reads = 0;
+  const server = startCommentServer({
+    source, html: new Response("ok"), port: 0, schedule: async () => [],
+    roomStore: { name: "delayed", load: () => { reads++; return snapshot.promise; }, save: async () => {} },
+  });
+  try {
+    const poll = () => fetch(new URL("/api/room", server.url));
+    const first = poll(), second = poll();
+    // A slow topic store must not hold up the live comment feed.
+    const health = await fetch(new URL("/api/health", server.url));
+    expect((await health.json()).ok).toBe(true);
+    const node = { weight: 2, authors: ["a"], sentCount: 0, sentSum: 0, lastSeen: Date.now() };
+    snapshot.resolve(JSON.stringify({
+      nodes: { elwood: { ...node, label: "Elwood" }, trump: { ...node, label: "Trump" } },
+      edges: {}, seen: ["internal"], decayedAt: Date.now(),
+    }));
+    for (const response of await Promise.all([first, second, poll()])) {
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      const room = await response.json();
+      expect(Object.keys(room.nodes).sort()).toEqual(["donald trump", "tobias ellwood"]);
+      expect(room.seen).toBeUndefined();
+    }
+    expect(reads).toBe(1);
+  } finally {
+    snapshot.resolve(null);
+    source.end();
+    await server.stop();
+  }
+});
+
+test("a failed room read cannot clear the map or overwrite the saved topics before a retry", async () => {
+  const source = controllableSource();
+  const learned = Promise.withResolvers<void>();
+  const saved = Promise.withResolvers<string>();
+  let available = false, ticks = 0, writes = 0;
+  const server = startCommentServer({
+    source, html: new Response("ok"), port: 0, schedule: async () => [], roomTickMs: 20,
+    roomCorpus: async () => {
+      if (++ticks === 2) learned.resolve();
+      return { stems: [], phrases: [] };
+    },
+    roomStore: {
+      name: "flaky",
+      async load() {
+        if (!available) throw new SyntaxError("Unexpected end of JSON input");
+        const node = { label: "Elwood", weight: 4, authors: ["a"], sentCount: 0, sentSum: 0, lastSeen: Date.now() };
+        return JSON.stringify({ nodes: { elwood: node }, edges: {}, decayedAt: Date.now() });
+      },
+      async save(raw) { writes++; saved.resolve(raw); },
+    },
+  });
+  try {
+    const url = new URL("/api/room", server.url);
+    expect((await fetch(url)).status).toBe(503);
+    for (const [i, body] of ["NHS funding", "I support the NHS", "NHS staffing"].entries()) {
+      source.emit({ type: "comment", comment: comment({ body, authorUuid: "voice" + i }) });
+    }
+    await learned.promise;
+    expect(writes).toBe(0);
+    expect((await (await fetch(url)).json()).nodes.nhs).toBeDefined();
+    available = true;
+    const recovered = JSON.parse(await saved.promise);
+    expect(recovered.nodes["tobias ellwood"]).toBeDefined();
+    expect(recovered.nodes.nhs).toBeDefined();
+    expect((await (await fetch(url)).json()).nodes["tobias ellwood"]).toBeDefined();
+  } finally {
+    source.end();
+    await server.stop();
+  }
+});
+
 test("the learned graph survives a server restart and doesn't double-count the replayed backfill", async () => {
   // One store shared across two server lifetimes, standing in for Redis.
   let stored: string | null = null;
@@ -629,7 +703,6 @@ test("the learned graph survives a server restart and doesn't double-count the r
     roomTickMs: 20, roomCorpus: offline, roomStore: store, schedule: async () => [],
   });
   try {
-    await Bun.sleep(30); // hydration settles
     const restored = await (await fetch(`http://localhost:${serverB.port}/api/room`)).json();
     expect(Object.keys(restored.nodes)).toContain("andy burnham"); // knowledge survived death
 

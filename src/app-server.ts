@@ -1,7 +1,7 @@
 import { broadcastsAt } from "./airtime";
 import { createCaptionHistory, type CaptionStorage } from "./caption-history";
 import { buildCorpus, corpusFromJson, corpusToJson, parseRssTitles, type CorpusJson } from "./corpus";
-import { deserializeMemory, emptyMemory, reinforceMemory, serializeMemory } from "./memory";
+import { deserializeMemory, emptyMemory, reinforceMemory, serializeMemory, type TopicMemory } from "./memory";
 import { resolveRoomStore, resolveSnapshotStore, type RoomStore } from "./room-store";
 import {
   deserializeSchedule,
@@ -325,37 +325,42 @@ export function startCommentServer(options: CommentServerOptions): CommentServer
    * the comment backfill replayed after a restart is not counted twice, and
    * `decayedAt`, so downtime ages the graph exactly as elapsed time should.
    * Without a store (serverless with no REDIS_URL) it is warm-lifetime only.
-   * Learning holds until the hydration attempt settles — otherwise the first
-   * tick could race the load and be wiped by it.
+   * Readers and the learning loop share one restore. A cold instance must
+   * not replace a visitor's existing map with an empty graph while it loads.
    */
-  let roomMemory = emptyMemory(Date.now());
-  let hydrated = roomStore === null;
-  if (roomStore) {
-    (async () => {
-      try {
-        const snapshot = await roomStore.load();
-        if (snapshot) {
-          roomMemory = deserializeMemory(snapshot, Date.now());
-          console.log(`room memory restored from ${roomStore.name}: ${Object.keys(roomMemory.nodes).length} topics`);
-        }
-      } catch (error) {
-        console.warn(`room memory restore from ${roomStore.name} failed:`, error);
-      } finally {
-        hydrated = true;
-      }
-    })();
+  const localRoom = emptyMemory(Date.now());
+  let roomReady: Promise<TopicMemory | null> | undefined;
+  let retryAt = 0;
+  async function restoreRoom(store: RoomStore) {
+    const snapshot = await store.load();
+    if (!snapshot) return localRoom;
+    const memory = deserializeMemory(snapshot, Date.now());
+    console.log(`room memory restored from ${store.name}: ${Object.keys(memory.nodes).length} topics`);
+    return memory;
   }
+  function readRoom() {
+    if (!roomStore) return localRoom;
+    if (Date.now() < retryAt) return null;
+    return roomReady ??= restoreRoom(roomStore).catch(error => {
+      console.warn(`room memory restore from ${roomStore.name} failed:`, error);
+      roomReady = undefined;
+      retryAt = Date.now() + roomTickMs;
+      return null;
+    });
+  }
+  void readRoom();
 
   let stopped = false;
   let learning = false;
   async function learnRoom() {
-    // Serialised: no overlap with a slow corpus fetch, and never before the
-    // hydration attempt settles.
-    if (stopped || learning || !hydrated || recent.length === 0) return;
+    if (stopped || learning || recent.length === 0) return;
     learning = true;
     try {
-      const [corpusJson, grid] = await Promise.all([roomCorpus(), schedule()]);
+      const [restored, corpusJson, grid] = await Promise.all([readRoom(), roomCorpus(), schedule()]);
       if (stopped) return;
+      // A read failure still allows local learning. Never replace an unseen
+      // shared snapshot with this instance's partial view of the discussion.
+      const roomMemory = restored ?? localRoom;
       const corpus = corpusFromJson(corpusJson);
       const now = Date.now();
       const slot = onAirAt(grid, new Date(now));
@@ -366,7 +371,7 @@ export function startCommentServer(options: CommentServerOptions): CommentServer
         onAir: programme?.title,
         programme,
       });
-      await roomStore?.save(serializeMemory(roomMemory));
+      if (restored) await roomStore?.save(serializeMemory(roomMemory));
     } catch (error) {
       console.warn("room learning tick failed:", error);
     } finally {
@@ -435,11 +440,15 @@ export function startCommentServer(options: CommentServerOptions): CommentServer
       },
       // The shared topic memory, minus `seen` (an internal dedupe list the
       // client has no use for). Every visitor renders this same graph.
-      "/api/room": () =>
-        Response.json(
-          { nodes: roomMemory.nodes, edges: roomMemory.edges, decayedAt: roomMemory.decayedAt },
-          { headers: { "Cache-Control": "no-store" } },
-        ),
+      "/api/room": async () => {
+        const restored = await readRoom();
+        if (!restored && !Object.keys(localRoom.nodes).length) {
+          // The client keeps the last successful map and polls again.
+          return new Response(null, { status: 503, headers: { "Cache-Control": "no-store" } });
+        }
+        const { nodes, edges, decayedAt } = restored ?? localRoom;
+        return Response.json({ nodes, edges, decayedAt }, { headers: { "Cache-Control": "no-store" } });
+      },
     },
     fetch(request, server) {
       const { pathname } = new URL(request.url);
