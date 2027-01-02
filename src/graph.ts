@@ -16,6 +16,8 @@ export interface TopicNode {
   label: string;
   /** Distinct people using the topic — drives node size. */
   voices: number;
+  /** The room stopped saving additional names at this lower bound. */
+  voicesCapped?: boolean;
   /** Comments mentioning it in the window. */
   mentions: number;
   /** Mean sentiment of the comments mentioning it, or null when none scored. */

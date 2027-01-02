@@ -18,7 +18,7 @@
 
 import { scoreText } from "./sentiment";
 import { isTopicLabel, normalize, STOPWORDS, termRegex, TOPIC_TOKEN, type Trend } from "./trending";
-import { canonicalTopic, entityPattern, matchEntityAt } from "./entities";
+import { canonicalTopic, entityPattern, guestFirstNames, matchEntityAt } from "./entities";
 import type { ProgrammeHints } from "./programme-hints";
 import type { TopicGraph, TopicNode, TopicLink } from "./graph";
 
@@ -465,6 +465,7 @@ function foldTypo(mem: TopicMemory, id: string): string | null {
 }
 
 const PURE_DIGITS = /^\p{N}{1,4}$/u;
+const guestForenames = new Set([...guestFirstNames.values()].flat());
 
 /** The content words a topic is really made of — casing, possessives, plurals
  *  and filler words removed, so "Andy Burnham's" and "Burnham" can be compared.
@@ -473,7 +474,9 @@ function topicTokens(label: string): Set<string> {
   const out = new Set<string>();
   // Let old filler decay in place. Folding "use" into "land use" would
   // transfer unrelated mentions, voices and links to the longer phrase.
-  if (!isTopicLabel(label)) return out;
+  // A shared first name alone cannot establish a match by subset. These
+  // names have a programme-aware check in mergeAliases instead.
+  if (!isTopicLabel(label) || guestForenames.has(label.toLowerCase())) return out;
   for (const m of label.matchAll(TOPIC_TOKEN)) {
     const stem = normalize(m[0]);
     if ((stem.length >= 3 || PURE_DIGITS.test(stem)) && !STOPWORDS.has(stem)) out.add(stem);
@@ -618,6 +621,23 @@ function mergeAliases(mem: TopicMemory) {
       }
     }
     mem.nodes[key]!.label = label;
+  }
+  // Stored ids have no surrounding sentence. Only join a first-name node
+  // when it shares a broadcast with one unambiguous full name.
+  for (const [name, spellings] of guestFirstNames) {
+    const key = name.toLowerCase();
+    const guest = mem.nodes[key];
+    if (!guest?.onAir) continue;
+    for (const first of spellings) {
+      const short = mem.nodes[first];
+      if (!short?.onAir) continue;
+      const shared = Object.keys(short.onAir).filter(title => guest.onAir![title]);
+      if (!shared.length) continue;
+      const ambiguous = Object.entries(mem.nodes).some(([id, n]) =>
+        id !== key && target.get(id) !== key && id.includes(" ") && spellings.includes(id.split(" ", 1)[0]!)
+        && shared.some(title => n.onAir?.[title]));
+      if (!ambiguous) target.set(first, key);
+    }
   }
   mergeNodes(mem, target);
 }
@@ -806,6 +826,7 @@ export function memoryToGraph(
     id,
     label: prettyLabel(n.label ?? id),
     voices: Math.max(1, n.authors?.length ?? 1),
+    voicesCapped: n.authors?.length >= MAX_AUTHORS,
     mentions: Math.round(n.weight),
     sentiment: n.sentCount >= 0.5 ? n.sentSum / n.sentCount : null,
     // "Weak" now means faded from the live conversation, not merely single-voice.

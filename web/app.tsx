@@ -13,7 +13,7 @@ import { createRoot } from "react-dom/client";
 
 import type { WireProgramme } from "../src/schedule";
 import { broadcastsAt } from "../src/airtime";
-import { programmeHints, type ProgrammeHints } from "../src/programme-hints";
+import { discussedGuest, programmeHints, type ProgrammeHints } from "../src/programme-hints";
 import { CAPTION_LIMIT, type CaptionLine, type ServerMessage, type Stats, type WireComment } from "../src/wire";
 import { computeTrends, mergeStickyTrends, termRegex, type StickyEntry, type Trend } from "../src/trending";
 import { roomMood, type Mood } from "../src/sentiment";
@@ -283,16 +283,20 @@ function useTrends(
   const latest = useRef({ comments, captions });
   latest.current = { comments, captions };
   const sticky = useRef<Map<string, StickyEntry>>(new Map());
-  const lastSlot = useRef<number | undefined>(undefined);
+  const previousProgramme = useRef<ProgrammeHints>(undefined);
   const populated = comments.length > 0;
   useEffect(() => {
-    if (lastSlot.current !== programme?.start) {
-      // Expire temporary aliases at handover. Keep unrelated topics steady.
-      for (const [key, { trend }] of sticky.current) {
-        if (trend.hint || programme?.resolve(trend.word)) sticky.current.delete(key);
+    // A guest may be identified after the first-name chip appeared. Retire
+    // the reverse mapping too when that temporary alias goes out of scope.
+    const previous = previousProgramme.current;
+    for (const [key, { trend }] of sticky.current) {
+      const resolved = programme?.resolve(trend.word);
+      if ((resolved && resolved !== trend.word) || (previous?.start !== programme?.start && trend.hint)
+          || previous?.cues.get(trend.word)?.pattern !== programme?.cues.get(trend.word)?.pattern) {
+        sticky.current.delete(key);
       }
-      lastSlot.current = programme?.start;
     }
+    previousProgramme.current = programme;
     const compute = () => {
       const now = Date.now();
       let fresh = computeTrends(latest.current.comments, now, {
@@ -497,9 +501,22 @@ function App() {
   // on time even though the grid itself is only polled every few minutes.
   const { onAir, nextUp } = useMemo(() => broadcastsAt(programmes, now), [programmes, now]);
 
-  // Each billed presenter has their own aliases. The verdict belongs only
-  // to the lead presenter, even on broadcasts with multiple co-hosts.
-  const programme = useMemo(() => programmeHints(onAir, programmes), [onAir, programmes]);
+  // Use the same shared room evidence for first names and the map.
+  const memoryRef = useRef<TopicMemory | null>(null);
+  if (memoryRef.current === null) {
+    memoryRef.current = emptyMemory(Date.now());
+    // The graph no longer lives per-browser; clear the orphaned local copies.
+    try {
+      localStorage.removeItem("gbnews-watch:topic-memory:v2");
+      localStorage.removeItem("gbnews-watch:topic-memory:v3");
+    } catch {
+      /* storage blocked — nothing to clean */
+    }
+  }
+  const room = memoryRef.current;
+  const guest = useMemo(() => discussedGuest(onAir, room, live), [onAir, room, live]);
+  const programme = useMemo(() => programmeHints(onAir, programmes, guest), [onAir, programmes, guest]);
+  // The verdict belongs only to the lead presenter, even on broadcasts with multiple co-hosts.
   const host = programme?.presenters[0] ?? null;
   // How the room is taking the host: share of recent dispatches that mention
   // them, and the mood across just those dispatches. The verdict gets the same
@@ -549,23 +566,6 @@ function App() {
     prevHostRef.current = host;
   }, [host]);
   const exHostActive = exHost && exHost.until > now && (!host || exHost.h.display !== host.display) ? exHost.h : null;
-
-  // The shared association memory, learned server-side from every comment —
-  // even while nobody watches — and identical for every visitor. Created
-  // before the trends hook because fresh trends are canonicalised against it:
-  // the memory knows "Burnham" is "Andy Burnham", and the row should say what
-  // the map says. Starts empty and fills from the first poll.
-  const memoryRef = useRef<TopicMemory | null>(null);
-  if (memoryRef.current === null) {
-    memoryRef.current = emptyMemory(Date.now());
-    // The graph no longer lives per-browser; clear the orphaned local copies.
-    try {
-      localStorage.removeItem("gbnews-watch:topic-memory:v2");
-      localStorage.removeItem("gbnews-watch:topic-memory:v3");
-    } catch {
-      /* storage blocked — nothing to clean */
-    }
-  }
 
   const trends = useTrends(live, captions, corpus, memoryRef, programme);
   const [graph, setGraph] = useState<TopicGraph>({ nodes: [], links: [] });
@@ -704,7 +704,7 @@ function App() {
     () => groupThreads(comments, hold?.at ?? Date.now()),
     [comments, hold],
   );
-  const topics = useMemo(() => topicIndex(feedTrends, feedGraph, threads), [feedTrends, feedGraph, threads]);
+  const topics = useMemo(() => topicIndex(feedTrends, feedGraph, threads, programme), [feedTrends, feedGraph, threads, programme]);
   const filtered = useMemo(
     () => threads.filter(thread => threadMatches(thread, filter, filterRe)),
     [threads, filter, filterRe],

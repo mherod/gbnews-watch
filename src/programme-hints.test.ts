@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { registerPresenterEntities } from "./entities";
 import { canonicalizeTrends, emptyMemory, reinforceMemory } from "./memory";
-import { programmeHints } from "./programme-hints";
+import { discussedGuest, programmeHints } from "./programme-hints";
 import type { WireProgramme } from "./schedule";
-import { computeTrends, termRegex } from "./trending";
+import { captionMentionsByTrend, computeTrends, termRegex } from "./trending";
 
 const special: WireProgramme = {
   date: "2026-12-31", start: "2026-12-31T21:00:00Z", end: "2027-01-01T01:00:00Z",
@@ -142,6 +142,36 @@ test("a schedule spelling cannot split the guest or register his first name glob
   const filter = termRegex(guest!.word, guest!.pattern);
   expect(rows.filter(c => filter.test(c.body))).toHaveLength(4);
   expect(computeTrends(rows, now, opts).find(t => t.word === "Jonathan Lis")?.recent).toBe(3);
+});
+
+test("first-name spellings follow a confirmed guest across the feed and captions for one broadcast", () => {
+  const rows = comments("Jonathan Lis", "Jonathon", "Johnathan", "Johnathon Liss", "Jonathan and Liss", "the list");
+  const mem = emptyMemory(now);
+  const guest = discussedGuest(special, mem, rows);
+  expect(guest).toBe("Jonathan Lis");
+  const hints = programmeHints(special, [], guest)!;
+  expect(hints.presenters).toEqual([]);
+  expect(hints.resolve("Jonathon")).toBe(guest);
+  const trends = computeTrends(rows, now, { ...opts, programme: hints });
+  expect(trends).toHaveLength(1);
+  const [person] = canonicalizeTrends(mem, trends);
+  expect(person).toMatchObject({ word: guest, recent: 5, authors: 5 });
+  expect(person!.hint).toBeUndefined();
+  expect(rows.filter(c => termRegex(person!.word, person!.pattern).test(c.body))).toHaveLength(5);
+  const cues = ["Jonathon, over to you.", "Thank you Jonathan.", "Now Jonathan Ross."].map((text, i) => ({
+    text, at: new Date(now - (2 - i) * 60_000).toISOString(),
+  }));
+  expect(captionMentionsByTrend(trends, cues, hints).get(guest!)?.map(m => m.excerpt.match))
+    .toEqual(["Jonathon", "Jonathan"]);
+  reinforceMemory(mem, rows, trends, now, { programme: hints, onAir: hints.title });
+  expect(discussedGuest(special, mem, [])).toBe(guest);
+  expect(discussedGuest({ ...special, start: new Date(now + 1).toISOString() }, mem, rows)).toBeUndefined();
+  expect(discussedGuest({ ...special, presenters: ["Jonathan Ross"] }, mem, rows)).toBeUndefined();
+  expect(discussedGuest(special, mem, comments("Also Jonathan Ross today"))).toBeUndefined();
+  expect(discussedGuest(special, emptyMemory(now), comments("Jonathan", "Jonathon"))).toBeUndefined();
+  const panel = programmeHints({ ...special, presenters: ["Jonathan Lis", "Jonathon Ross"] }, [])!;
+  expect(panel.resolve("Jonathon")).toBeUndefined();
+  expect(panel.resolve("Jonathan")).toBeUndefined();
 });
 
 test("a previous comment cannot teach a new programme's abbreviation or gain its attribution", () => {

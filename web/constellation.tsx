@@ -16,7 +16,8 @@ function feeling(node: TopicNode) {
 
 function describe(node: TopicNode) {
   const broadcast = node.onAir?.[0];
-  const count = `${node.voices} ${node.voices === 1 ? "voice" : "voices"}`;
+  const count = node.voicesCapped ? `at least ${node.voices} voices`
+    : `${node.voices} ${node.voices === 1 ? "voice" : "voices"}`;
   const attribution = broadcast ? ` · ${Math.round(broadcast.share * 100)}% during ${broadcast.title}` : "";
   return `${node.label} · ${count} · ${feeling(node)}${attribution}`;
 }
@@ -101,7 +102,7 @@ export const Constellation = memo(function Constellation({ graph, filter, onTogg
               onBlur={() => setFocus(null)}
             >
               <i aria-hidden="true" />
-              <span><b>{node.label}</b> {node.voices}</span>
+              <span><b>{node.label}</b> {node.voices}{node.voicesCapped && "+"}</span>
             </button>
           );
         })}

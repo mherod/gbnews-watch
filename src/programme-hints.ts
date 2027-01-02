@@ -1,4 +1,5 @@
-import { canonicalTopic, entityPattern, matchEntityAt } from "./entities";
+import { canonicalTopic, entityPattern, guestFirstNames, matchEntityAt } from "./entities";
+import type { MemoryNode, TopicMemory } from "./memory";
 import type { Programme, WireProgramme } from "./schedule";
 import { canStandAlone, isContentWord, normalize, stripNonProse, termRegex } from "./trending";
 
@@ -12,10 +13,39 @@ const generic = new Set(("join bring welcome live news new gbn show special repl
   "current affair headline interview issue coverage report top update highlights edition").split(" ").map(normalize));
 const keyFor = (s: string) => s.toLowerCase().replace(/['’]s\b/g, "s");
 const ambiguous = new Set(["will", "bill", "mark", "may", "hope", "rose", "dawn", "grace", "rich", "frank", "rob"]);
+const possibleSurname = /^[A-Z][a-z]{2,}$/;
+
+/** A full name in this slot or an established room topic can identify a
+ * guest. Another person sharing the name makes the short form unsafe. */
+export function discussedGuest(slot: Slot | undefined, room: TopicMemory | null, comments: readonly { body: string; postedAt: string }[]) {
+  if (!slot) return;
+  const start = time(slot.start), end = time(slot.end);
+  const current = comments.filter(c => {
+    const at = Date.parse(c.postedAt);
+    return start <= at && at < end;
+  }).map(c => stripNonProse(c.body));
+  const during = (node: MemoryNode) => node.lastSeen >= start && node.lastSeen < end && node.onAir?.[slot.title];
+  for (const [name, forms] of guestFirstNames) {
+    if (slot.presenters.some(p => forms.includes(p.split(" ")[0]!.toLowerCase()))) continue;
+    const saved = room?.nodes[name.toLowerCase()];
+    let found = !!(saved && during(saved));
+    let clash = Object.entries(room?.nodes ?? {}).some(([id, node]) => id !== name.toLowerCase()
+      && id.includes(" ") && forms.includes(id.split(" ", 1)[0]!) && during(node));
+    for (const text of [slot.description, ...current]) {
+      // Look ahead so "Ask Jonathan Lis" also tests the second pair.
+      for (const [, first, last] of text.matchAll(/\b([a-zA-Z]+)\s+(?=([a-zA-Z]+)\b)/g)) {
+        if (!forms.includes(first!.toLowerCase())) continue;
+        if (canonicalTopic(first + " " + last) === name) found = true;
+        else if (possibleSurname.test(last!)) clash = true;
+      }
+    }
+    if (found && !clash) return name;
+  }
+}
 
 /** Score only language the audience actually uses. Repeated programme
  * descriptions count once each when estimating common schedule vocabulary. */
-export function programmeHints(slot: Slot | undefined, grid: readonly Slot[]) {
+export function programmeHints(slot: Slot | undefined, grid: readonly Slot[], guest?: string) {
   if (!slot) return undefined;
   const frequency = new Map<string, number>();
   const docs = new Set(grid.map(p => p.description).filter(Boolean));
@@ -43,24 +73,34 @@ export function programmeHints(slot: Slot | undefined, grid: readonly Slot[]) {
 
   // These aliases live for just one slot. Never register a presenter's first
   // name or a programme's initials in the global entity dictionary.
-  const cues = new Map<string, { reason: ProgrammeReason; pattern: string }>();
+  const cues = new Map<string, { reason?: ProgrammeReason; pattern: string }>();
   const aliases = new Map<string, string>();
   const names = [...new Set(slot.presenters.map(n => canonicalTopic(n.trim())).filter(Boolean))];
   const presenters = names.map(display => {
     const first = display.split(/\s+/)[0]!;
     const simple = first.toLowerCase();
-    const unique = names.filter(name => name.split(/\s+/)[0]?.toLowerCase() === simple).length === 1;
+    const variants = [...guestFirstNames.values()].find(forms => forms.includes(simple)) ?? [simple];
+    const unique = names.filter(name => variants.includes(name.split(/\s+/)[0]!.toLowerCase())).length === 1;
     const safe = unique && first.length >= 4 && !ambiguous.has(simple) && !generic.has(normalize(simple)) && isContentWord(simple);
     const pattern = [entityPattern(display) ?? escape(display)];
     if (display !== first) aliases.set(keyFor(display), display);
     if (safe && !matchEntityAt([first], 0)) {
-      aliases.set(simple, display);
-      pattern.push(escape(first));
+      for (const form of guestFirstNames.get(display) ?? [simple]) {
+        aliases.set(form, display);
+        pattern.push(escape(form));
+      }
     }
     const source = pattern.join("|");
     cues.set(display, { reason: "Presenter", pattern: source });
     return { display, first, pattern: source, re: termRegex(display, source) };
   });
+
+  // An unbilled guest gains neither the host verdict nor a presenter boost.
+  const forms = guest && guestFirstNames.get(guest);
+  if (guest && forms && !cues.has(guest)) {
+    for (const form of forms) aliases.set(form, guest);
+    cues.set(guest, { pattern: [entityPattern(guest), ...forms.map(escape)].join("|") });
+  }
 
   // A short multi-word title yields both its spelling and a conservative
   // initialism. Keep the year in "New Year's Eve" across apostrophe variants.
@@ -96,6 +136,11 @@ export function programmeHints(slot: Slot | undefined, grid: readonly Slot[]) {
         }
         key += (j === i ? "" : " ") + keyFor(tokens[j]!);
         const canonical = aliases.get(key) ?? (/['’]s$/i.test(tokens[j]!) ? aliases.get(key.slice(0, -1)) : undefined);
+        // A caption can refer to somebody the room hasn't discussed.
+        if (canonical && canonical === guest && i === j && possibleSurname.test(tokens[j + 1] ?? "")) {
+          const here = matches[j]!;
+          if (/^\s+$/.test(here.input.slice(here.index + here[0].length, matches[j + 1]!.index))) continue;
+        }
         if (canonical) best = { canonical, length: j - i + 1 };
       }
       return best;

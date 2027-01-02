@@ -1,6 +1,7 @@
 import { collapseEchoes, type Echoed } from "../src/echoes";
 import { entityPattern, matchEntityAt } from "../src/entities";
 import type { TopicGraph } from "../src/graph";
+import type { ProgrammeHints } from "../src/programme-hints";
 import { stripNonProse, termRegex, TOPIC_TOKEN, usefulTopic, type Trend } from "../src/trending";
 import type { WireComment, WireRecord } from "../src/wire";
 
@@ -86,14 +87,15 @@ export { usefulTopic };
 
 /** Known entities need not be trending to explain a particular conversation.
  * For other phrases require independent voices in the trends or topic map. */
-export function topicIndex(trends: Trend[], graph: TopicGraph, threads: Thread[]) {
+export function topicIndex(trends: Trend[], graph: TopicGraph, threads: Thread[], programme?: ProgrammeHints) {
   const labels = new Map<string, string>();
   for (const thread of threads) {
     for (const c of messages(thread)) {
       const matches = [...stripNonProse(c.body).matchAll(TOPIC_TOKEN)];
       const tokens = matches.map(m => m[0]);
+      const during = programme && c.timeMs >= programme.start && c.timeMs < programme.end;
       for (let i = 0; i < tokens.length; i++) {
-        const hit = matchEntityAt(tokens, i, matches);
+        const hit = matchEntityAt(tokens, i, matches) ?? (during && programme.match(tokens, matches, i));
         if (!hit || !usefulTopic(hit.canonical)) continue;
         labels.set(hit.canonical.toLowerCase(), hit.canonical);
         i += hit.length - 1;
@@ -103,7 +105,8 @@ export function topicIndex(trends: Trend[], graph: TopicGraph, threads: Thread[]
   for (const t of trends) if (!t.weak) labels.set(t.word.toLowerCase(), t.word);
   for (const n of graph.nodes) if (n.voices > 1) labels.set(n.id.toLowerCase(), n.label);
   return [...labels].filter(([, label]) => usefulTopic(label)).map(([id, label]) => {
-    const pattern = trends.find(t => t.word.toLowerCase() === label.toLowerCase())?.pattern ?? entityPattern(label);
+    const pattern = trends.find(t => t.word.toLowerCase() === label.toLowerCase())?.pattern
+      ?? programme?.cues.get(label)?.pattern ?? entityPattern(label);
     return { id, label, pattern, re: termRegex(label, pattern) };
   }).sort((a, b) => Number(!!b.pattern) - Number(!!a.pattern) || b.label.length - a.label.length);
 }

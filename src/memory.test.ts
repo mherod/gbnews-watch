@@ -534,6 +534,30 @@ test("saved Lis spellings merge with their links without inheriting the common n
   expect(trends.map(trend => trend.word)).toEqual(["Jonathan Lis"]);
 });
 
+test("restoring a discussion folds Jonathon into the one guest on the same programme", () => {
+  const old = emptyMemory(NOW);
+  for (const label of ["Jonathan Lis", "Jonathon", "Johnathan", "BBC"]) {
+    old.nodes[label.toLowerCase()] = {
+      label, weight: 5, lastSeen: NOW, authors: [label, "shared"], sentSum: 0, sentCount: 1,
+      onAir: { Evening: 5 },
+    };
+  }
+  old.edges[edgeKey("jonathon", "bbc")] = { weight: 3, lastSeen: NOW };
+  old.edges[edgeKey("jonathon", "jonathan lis")] = { weight: 1, lastSeen: NOW };
+  const restored = deserializeMemory(serializeMemory(old), NOW);
+  expect(Object.keys(restored.nodes).sort()).toEqual(["bbc", "jonathan lis"]);
+  expect(restored.nodes["jonathan lis"]?.authors).toHaveLength(4);
+  expect(restored.nodes["jonathan lis"]?.weight).toBe(5);
+  expect(Object.keys(restored.edges)).toEqual([edgeKey("bbc", "jonathan lis")]);
+  expect(deserializeMemory(serializeMemory(restored), NOW)).toEqual(restored);
+
+  old.nodes["jonathan lis"]!.onAir = { Breakfast: 5 };
+  expect(consolidateMemory(deserializeMemory(serializeMemory(old), NOW)).nodes.jonathon).toBeDefined();
+  old.nodes["jonathan lis"]!.onAir = { Evening: 5 };
+  old.nodes["jonathan ross"] = { ...old.nodes.jonathon!, label: "Jonathan Ross" };
+  expect(consolidateMemory(deserializeMemory(serializeMemory(old), NOW)).nodes.jonathon).toBeDefined();
+});
+
 test("a lone old spelling migrates before a full-name topic exists", () => {
   const old = emptyMemory(NOW);
   old.nodes.christo = { label: "Christo", weight: 2, authors: ["a"], sentSum: 0, sentCount: 0, lastSeen: NOW };
@@ -672,6 +696,7 @@ test("voice damping keeps working past the author display cap", () => {
   }
   expect(mem.nodes["boats"]!.weight).toBeCloseTo(18, 5); // 16 + 1 + 4×¼, not 21
   expect(mem.nodes["boats"]!.authors).toHaveLength(16); // display list unchanged
+  expect(memoryToGraph(mem).nodes[0]).toMatchObject({ voices: 16, voicesCapped: true });
 });
 
 test("a counter-suffixed rant repost still reads as copypasta", () => {

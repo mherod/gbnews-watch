@@ -64,6 +64,11 @@ export const BOILERPLATE_STEMS = new Set([
   "livestream",
 ]);
 
+// A first name needs a programme where the room has identified the guest
+// and nobody else shares the name. Full names work across programmes.
+const jonathan = ["jonathan", "jonathon", "johnathan", "johnathon"];
+export const guestFirstNames = new Map([["Jonathan Lis", jonathan]]);
+
 export const ENTITIES: Entity[] = [
   // ---- Institutions, bodies & abbreviations ----
   // All-caps forms match case-insensitively (commenters SHOUT and whisper both),
@@ -202,8 +207,7 @@ export const ENTITIES: Entity[] = [
     category: "other",
     mergeTopics: true,
     aliases: [
-      { text: "jonathan lis" }, { text: "jonathan liss" }, { text: "jonathan list" },
-      { text: "jonathon lis" }, { text: "jonathon liss" }, { text: "jonathon list" },
+      ...jonathan.flatMap(first => ["lis", "liss", "list"].map(last => ({ text: first + " " + last }))),
       { text: "mr list" }, { text: "lis" }, { text: "liss" }, { ...caps("list"), guard: listAsName },
     ],
   },

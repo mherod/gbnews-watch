@@ -14,7 +14,7 @@ import {
 } from "./schedule";
 import type { createReplyReader, StreamEvent, StreamedComment } from "./stream";
 import { computeTrends } from "./trending";
-import { programmeHints } from "./programme-hints";
+import { discussedGuest, programmeHints } from "./programme-hints";
 import { registerPresenterEntities } from "./entities";
 import { CAPTION_BUFFER, recentCaptions, type CaptionLine, type ProgrammeStream, type ServerMessage, type Stats, type WireComment } from "./wire";
 
@@ -358,7 +358,8 @@ export function startCommentServer(options: CommentServerOptions): CommentServer
       if (stopped) return;
       const corpus = corpusFromJson(corpusJson);
       const now = Date.now();
-      const programme = programmeHints(onAirAt(grid, new Date(now)), grid);
+      const slot = onAirAt(grid, new Date(now));
+      const programme = programmeHints(slot, grid, discussedGuest(slot, roomMemory, recent));
       const trends = computeTrends(recent, now, { limit: 8, minTrends: 0, corpus, programme, captions: spoken });
       reinforceMemory(roomMemory, recent.map((c) => ({ ...c, id: c.uuid })), trends, now, {
         knownPhrases: corpus.phrases,
