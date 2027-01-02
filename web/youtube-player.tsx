@@ -28,15 +28,16 @@ function loadApi() {
 interface Props {
   videoId: string;
   clip?: Clip;
+  continuing?: boolean;
   onEnd: () => void;
   onError: () => void;
 }
 
 /** One visible, inline player. The official player owns playback, ads and captions. */
-export function YouTubePlayer({ videoId, clip, onEnd, onError }: Props) {
+export function YouTubePlayer({ videoId, clip, continuing = false, onEnd, onError }: Props) {
   const mount = useRef<HTMLDivElement>(null);
-  const callbacks = useRef({ onEnd, onError });
-  callbacks.current = { onEnd, onError };
+  const callbacks = useRef({ onEnd, onError, continuing });
+  callbacks.current = { onEnd, onError, continuing };
   const [prompt, setPrompt] = useState("");
 
   useEffect(() => {
@@ -52,9 +53,9 @@ export function YouTubePlayer({ videoId, clip, onEnd, onError }: Props) {
     };
     const timeout = setTimeout(() => finish("onError"), 15_000);
     const check = () => {
+      if (callbacks.current.continuing) clearInterval(timer);
       if (!clip || !player || done || player.getPlayerState() !== YT.PlayerState.PLAYING) return;
-      // The end parameter alone is ignored on some live broadcasts.
-      const position = clipPosition(clip, player.getCurrentTime(), started);
+      const position = clipPosition(clip, player.getCurrentTime(), started, callbacks.current.continuing);
       if (position !== "playing") finish(position === "finished" ? "onEnd" : "onError");
       started = true;
     };
@@ -68,7 +69,9 @@ export function YouTubePlayer({ videoId, clip, onEnd, onError }: Props) {
         width: "100%", height: "100%",
         playerVars: {
           origin: location.origin, autoplay: 1, playsinline: 1, rel: 0,
-          ...(clip && { start: clip.start, end: clip.end }),
+          // Enforce a preview's end locally. A fixed YouTube end time would
+          // also cut off listeners who opted to carry on mid-sentence.
+          ...(clip && { start: clip.start }),
         },
         events: {
           onReady: () => { clearTimeout(timeout); },
@@ -80,7 +83,7 @@ export function YouTubePlayer({ videoId, clip, onEnd, onError }: Props) {
             if (data === YT.PlayerState.PLAYING) {
               setPrompt("");
               check();
-              if (clip) timer ??= setInterval(check, 250);
+              if (clip && !done && !callbacks.current.continuing) timer ??= setInterval(check, 250);
             }
           },
         },

@@ -1,7 +1,7 @@
 import { useRef, type CSSProperties } from "react";
 import type { CaptionMention } from "../src/trending";
 import type { CaptionWindow } from "../src/wire";
-import { ukClock, ukTime } from "./broadcast";
+import { ukClock, ukTime } from "./uk-time";
 import { mentionTimeline, nearestMentionIndex } from "./trend-preview";
 
 interface Props {

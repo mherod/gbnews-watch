@@ -1,10 +1,11 @@
 import {
-  createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode,
+  createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode, type RefObject,
 } from "react";
 import type { CaptionWindow, ProgrammeStream } from "../src/wire";
 import { Icon } from "./icon";
 import { createRadio, type RadioState } from "./radio";
-import { mentionClip, type Clip } from "./replay";
+import { dismissClip, endReplay, keepListening, mentionClip, startReplay, type PlaybackRequest } from "./replay";
+import { ukClock } from "./uk-time";
 import { YouTubePlayer } from "./youtube-player";
 
 function useProgrammeStream(start?: number) {
@@ -35,20 +36,17 @@ function useProgrammeStream(start?: number) {
   return start === undefined ? null : result?.start === start ? result.source : undefined;
 }
 
-type Live = { kind: "live"; radioOnly?: boolean };
-type Request = Live | {
-  kind: "replay"; clip: Clip; resume: Live | null; failed?: boolean;
-};
 interface Controls {
   source?: ProgrammeStream | null;
-  request: Request | null;
+  request: PlaybackRequest;
+  replayFrame: RefObject<HTMLElement | null>;
   radio: RadioState;
   play: (word: string, at: number) => void;
   live: () => void;
   radioOnly: () => void;
   stop: () => void;
   finish: (word: string) => void;
-  fail: () => void;
+  keep: () => void;
 }
 
 const Playback = createContext<Controls | null>(null);
@@ -57,7 +55,8 @@ export const usePlayback = () => useContext(Playback)!;
 /** Live and replay share one playback request. TuneIn is live-only. */
 export function PlaybackProvider({ programme, children }: { programme?: CaptionWindow; children: ReactNode }) {
   const source = useProgrammeStream(programme?.start);
-  const [request, setRequest] = useState<Request | null>(null);
+  const [request, setRequest] = useState<PlaybackRequest>(null);
+  const replayFrame = useRef<HTMLElement>(null);
   const audio = useRef<HTMLAudioElement>(null);
   const player = useRef<ReturnType<typeof createRadio> | null>(null);
   const [radio, setRadio] = useState<RadioState>("idle");
@@ -88,27 +87,48 @@ export function PlaybackProvider({ programme, children }: { programme?: CaptionW
   };
   useEffect(() => {
     if (request?.kind === "live" && (request.radioOnly || source === null)) fallback();
-    if (request?.kind === "replay" && !source) setRequest(request.resume);
+    if (request?.kind === "replay" && !request.continuing && !source) setRequest(request.resume);
   }, [request, source, fallback]);
 
   const play = (word: string, at: number) => {
-    const clip = programme && source && mentionClip(word, at, programme, source);
+    if (!programme || !source) return;
+    const clip = mentionClip(word, at, programme, source);
     if (!clip) return;
-    const resume: Live | null = request?.kind === "replay" ? request.resume
-      : radio === "playing" || radio === "connecting" ? { kind: "live", radioOnly: true } : request;
+    const next = startReplay(request, clip, source.videoId, radio === "playing" || radio === "connecting");
     player.current?.stop();
     setRadio("idle");
-    setRequest({ kind: "replay", clip, resume });
+    setRequest(next);
   };
   const finish = useCallback((word: string) => {
-    setRequest(current => current?.kind === "replay" && current.clip.word === word ? current.resume : current);
+    setRequest(current => dismissClip(current, word));
   }, []);
-  const fail = () => setRequest(current => current?.kind === "replay" ? { ...current, failed: true } : current);
+  const keep = () => setRequest(keepListening);
   const watching = request?.kind === "live" && !request.radioOnly && source;
+  const replay = request?.kind === "replay" ? request : null;
   return (
-    <Playback.Provider value={{ source, request, radio, play, live, radioOnly: fallback, stop, finish, fail }}>
+    <Playback.Provider value={{ source, request, replayFrame, radio, play, live, radioOnly: fallback, stop, finish, keep }}>
       <audio ref={audio} preload="none" />
       {children}
+      {replay && (
+        <section ref={replayFrame} id="replay-frame" aria-label={`Replay of ${replay.clip.word}`}
+          className={replay.continuing ? "live-player" : "inline-replay"}>
+          {replay.continuing && (
+            <div className="player-bar">
+              <strong role="status">
+                {replay.failed ? "Replay unavailable" : replay.clip.word}
+                <time dateTime={new Date(replay.clip.at).toISOString()}>Mention at {ukClock.format(replay.clip.at)} UK</time>
+              </strong>
+              <button type="button" onClick={live} autoFocus><Icon name="play" size={13} /> Go live</button>
+              <button type="button" aria-label="Stop replay" onClick={stop}><Icon name="close" /></button>
+            </div>
+          )}
+          {!replay.failed && (
+            <YouTubePlayer videoId={replay.videoId} clip={replay.clip} continuing={replay.continuing}
+              onEnd={() => setRequest(current => endReplay(current, replay))}
+              onError={() => setRequest(current => current === replay ? { ...replay, failed: true } : current)} />
+          )}
+        </section>
+      )}
       {watching && (
         <section className="live-player" aria-label="GB News live">
           <div className="player-bar">
@@ -125,27 +145,29 @@ export function PlaybackProvider({ programme, children }: { programme?: CaptionW
   );
 }
 
-export function ReplayPlayer({ word }: { word: string }) {
-  const { source, request, live, stop, fail, finish } = usePlayback();
-  if (request?.kind !== "replay" || request.clip.word !== word || !source) return null;
+export function ReplayControls() {
+  const { request, live, stop, keep } = usePlayback();
+  if (request?.kind !== "replay" || request.continuing) return null;
   return (
-    <section className="replay-player" aria-label={`Replay of ${word}`}>
+    <div className="replay-player" role="group" aria-label="Replay controls" aria-owns="replay-frame">
       <div className="player-bar">
-        <strong role="status">{request.failed ? "Replay unavailable" : "Replay"}</strong>
-        <button type="button" onClick={live}><Icon name="play" size={13} /> Listen live</button>
+        {request.failed ? <strong role="status">Replay unavailable</strong> : (
+          <button type="button" className="replay-keep" onClick={keep}>
+            <Icon name="headphones" size={16} /> Keep listening
+          </button>
+        )}
+        <button type="button" onClick={live}>Go live</button>
         <button type="button" aria-label="Stop replay" onClick={stop}><Icon name="close" /></button>
       </div>
-      {!request.failed && (
-        <YouTubePlayer videoId={source.videoId} clip={request.clip} onError={fail} onEnd={() => finish(word)} />
-      )}
-    </section>
+      {!request.failed && <div className="broadcast-video" aria-hidden="true" />}
+    </div>
   );
 }
 
 const controls = {
   idle: { icon: "headphones", text: "Listen", suffix: " live", label: "Listen live to GB News", status: "" },
   live: { icon: "stop", text: "Stop", suffix: " live", label: "Stop GB News live", status: "GB News live player open" },
-  replay: { icon: "play", text: "Live", suffix: " now", label: "Live now on GB News", status: "" },
+  replay: { icon: "play", text: "Go live", suffix: "", label: "Go live on GB News", status: "" },
   loading: { icon: "loading", text: "Cancel", suffix: "", label: "Cancel loading GB News", status: "Finding the live programme" },
   connecting: { icon: "loading", text: "Cancel", suffix: "", label: "Cancel connecting to TuneIn", status: "Connecting to TuneIn radio" },
   playing: { icon: "stop", text: "Stop", suffix: " radio", label: "Stop TuneIn radio", status: "Playing GB News Radio on TuneIn" },

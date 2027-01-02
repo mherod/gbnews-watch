@@ -205,6 +205,12 @@ h1 em { font-weight: 640; }
   box-shadow: 0 0.5rem 1.6rem #0003;
   padding: 0 0.5rem 0.5rem;
 }
+/* Allow the last comment to scroll clear of the corner player. */
+@media (max-width: 70rem) {
+  #root:has(> .live-player) .reader {
+    padding-bottom: calc(17rem + env(safe-area-inset-bottom));
+  }
+}
 .player-bar {
   display: flex;
   align-items: center;
@@ -212,7 +218,19 @@ h1 em { font-weight: 640; }
   font-size: var(--caption);
   color: var(--ink);
 }
-.player-bar strong { margin-right: auto; }
+.player-bar strong {
+  margin-right: auto;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.player-bar time {
+  display: block;
+  font-size: var(--label);
+  font-weight: 500;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
 .player-bar button {
   min-width: 44px;
   min-height: 44px;
@@ -223,6 +241,15 @@ h1 em { font-weight: 640; }
 }
 .player-bar button:first-of-type { color: var(--accent); white-space: nowrap; }
 .player-bar button:hover { background: var(--wash); }
+.inline-replay {
+  position: fixed;
+  z-index: 11;
+  left: var(--frame-left);
+  top: var(--frame-top);
+  width: var(--frame-width);
+}
+.player-bar .replay-keep { margin-right: auto; padding-inline: 0.25rem 0.5rem; }
+.replay-player .player-bar { padding-left: 0; }
 .broadcast-video {
   width: 100%;
   aspect-ratio: 16 / 9;

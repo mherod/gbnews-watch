@@ -74,12 +74,16 @@ someone hits send.
   Tap the icon again, tap outside the preview or press Escape to dismiss it.
   Select the topic name, its comment count or an emoji to filter the conversation.
   The URL keeps the selection so you can share a filtered view.
-- **Replay** starts about nine seconds before the caption and ends twelve
-  seconds afterwards. Caption timing can vary. If you were listening live,
-  the page returns to that source when the clip ends or you dismiss the
-  quote. You can also go live straight away or stop playback. When the
-  programme lacks rewind or a quote predates the stream, you can still read
-  the quote. TuneIn only carries live audio.
+- **Replay** starts about nine seconds before the caption. Choose **Keep
+  listening** during the clip to carry on from that point in a corner player.
+  You can browse comments and quotes while it plays. Tap another mention to
+  continue from there, choose **Go live** to return to the broadcast or close
+  the player to stop. If you were listening on TuneIn, **Go live** returns
+  to the radio.
+  Without **Keep listening**, the clip ends about twelve seconds after the
+  caption. Ending or dismissing a short clip restores any live audio you
+  were listening to. Caption timing can vary. You can still read quotes when
+  rewind is unavailable. TuneIn only carries live audio.
 - **Conversation** orders threads by the newest live reply. Each thread shows
   the original and a recent reply, or the replies that match the filter.
   Expand it to read older replies in order. Select a quoted reply to find its

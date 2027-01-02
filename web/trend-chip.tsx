@@ -5,10 +5,10 @@ import {
 import { createPortal } from "react-dom";
 import type { ProgrammeHints } from "../src/programme-hints";
 import type { CaptionMention, Trend } from "../src/trending";
-import { ukClock, ukTime } from "./broadcast";
+import { ukClock, ukTime } from "./uk-time";
 import { Icon } from "./icon";
 import { MentionTimeline } from "./mention-timeline";
-import { ReplayPlayer, usePlayback } from "./playback";
+import { ReplayControls, usePlayback } from "./playback";
 import { mentionIndex, swipeStep, type PreviewAction } from "./trend-preview";
 
 interface Props {
@@ -36,10 +36,11 @@ export function TrendChip({
   const shown = mentions[index] ?? caption;
   const excerpt = useMemo(() => shown?.excerpt, [shown]);
   const multiple = open && mentions.length > 1;
-  const { request, source: stream, play, finish, stop } = usePlayback();
+  const { request, source: stream, replayFrame, play, finish, stop } = usePlayback();
   const hasReplay = open && programme && stream && caption && caption.at >= stream.startedAt;
   const canReplay = !!(hasReplay && shown && shown.at >= stream.startedAt);
-  const replaying = open && request?.kind === "replay" && request.clip.word === word;
+  const continuing = request?.kind === "replay" && request.continuing;
+  const replaying = open && request?.kind === "replay" && !continuing && request.clip.word === word;
   const wasReplaying = useRef(false);
   const interactive = multiple || canReplay;
   const id = useId();
@@ -57,8 +58,10 @@ export function TrendChip({
     const next = mentions[position];
     if (!next) return;
     dispatchPreview({ type: "select", word, at: next.at });
-    if (listen && stream && next.at >= stream.startedAt) play(word, next.at);
-    else if (listen && replaying) stop();
+    if (listen && stream && next.at >= stream.startedAt) {
+      play(word, next.at);
+      if (continuing) hide();
+    } else if (listen && replaying) stop();
   };
   const keys = (event: ReactKeyboardEvent) => {
     if (!interactive || event.altKey || event.ctrlKey || event.metaKey) return;
@@ -69,7 +72,8 @@ export function TrendChip({
     // The portal sits at the end of the document. Tab through its controls
     // between the subtitle icon and the comment filter, in both directions.
     if (event.key !== "Tab") return;
-    const controls = tip.current?.querySelectorAll<HTMLElement>("input, button, iframe") ?? [];
+    const controls = Array.from(tip.current?.querySelectorAll<HTMLElement>("input, button, .broadcast-video") ?? [])
+      .flatMap(item => item.matches(".broadcast-video") ? replayFrame.current?.querySelector("iframe") ?? [] : item);
     const order = [icon.current, ...controls, filter.current];
     const from = order.findIndex(element => element === event.target);
     if (from < 0) return;
@@ -90,10 +94,9 @@ export function TrendChip({
     if (open) return () => finish(word);
   }, [open, word, finish]);
   useLayoutEffect(() => {
-    // A returning live player needs the space occupied by the quote on phones.
-    if (wasReplaying.current && request?.kind === "live") hide();
+    if (wasReplaying.current && (request?.kind === "live" || continuing)) hide();
     wasReplaying.current = replaying;
-  }, [hide, replaying, request?.kind]);
+  }, [hide, replaying, request?.kind, continuing]);
 
   // The chip rail clips its children. Position the preview outside the rail
   // and keep its pointer aligned when the list reorders or scrolls.
@@ -118,6 +121,15 @@ export function TrendChip({
       box.toggleAttribute("data-floating", top !== target);
       box.style.setProperty("--pointer", `${Math.max(16, Math.min(width - 16, centre - left))}px`);
       box.dataset.side = below ? "below" : "above";
+      // Moving an iframe between DOM parents reloads it. Align the persistent
+      // player with the quote's reserved space until the listener docks it.
+      const frame = replaying && replayFrame.current;
+      const slot = frame && box.querySelector(".broadcast-video")?.getBoundingClientRect();
+      if (frame && slot) {
+        frame.style.setProperty("--frame-left", `${slot.left}px`);
+        frame.style.setProperty("--frame-top", `${slot.top}px`);
+        frame.style.setProperty("--frame-width", `${slot.width}px`);
+      }
     };
     const escape = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
@@ -127,7 +139,7 @@ export function TrendChip({
     // Taps on non-focusable content don't reliably blur a button on iOS.
     const outside = (event: Event) => {
       const target = event.target as Node;
-      if (replaying && target instanceof Element && target.closest(".listen")) return;
+      if (replaying && target instanceof Element && target.closest(".listen, .inline-replay")) return;
       if (!anchor.parentElement?.contains(target) && !box.contains(target)) hide();
     };
     position();
@@ -151,7 +163,7 @@ export function TrendChip({
       window.removeEventListener("resize", position);
       window.removeEventListener("scroll", position, true);
     };
-  }, [open, caption?.at, hide, replaying]);
+  }, [open, caption?.at, hide, replaying, replayFrame]);
 
   // A short landscape viewport may only fit part of a long quote.
   useLayoutEffect(() => {
@@ -215,7 +227,7 @@ export function TrendChip({
           data-replay={replaying || undefined}
           aria-label={interactive ? `On-air mentions of ${word}` : undefined} onKeyDown={keys}
           onPointerEnter={() => clearTimeout(timer.current)} onPointerLeave={leave}>
-          {replaying && <ReplayPlayer word={word} />}
+          {replaying && <ReplayControls />}
           <div className="caption-tip__content" id={id + "-quote"} aria-live={multiple ? "polite" : "off"} aria-atomic="true"
             onTouchStart={e => { start.current = e.touches.length === 1 ? e.touches[0] : undefined; }}
             onTouchCancel={() => { start.current = undefined; }}
@@ -233,11 +245,11 @@ export function TrendChip({
                   if (!event.detail) tip.current?.querySelector<HTMLElement>(".mention-timeline :is(input, button)")?.focus({ preventScroll: true });
                   select(index, true);
                 }}
-                  aria-label={`Play clip of ${word} at ${ukClock.format(shown.at)} UK`}>
-                  <Icon name="play" size={13} /> Play clip
+                  aria-label={`${continuing ? "Listen from here," : "Play clip of"} ${word} at ${ukClock.format(shown.at)} UK`}>
+                  <Icon name="play" size={13} /> {continuing ? "Listen from here" : "Play clip"}
                 </button>
               ) : <Icon name="captions" size={16} />}
-              <span aria-hidden="true">{captionLabel}</span>
+              {!(continuing && canReplay && !from) && <span aria-hidden="true">{captionLabel}</span>}
               {multiple && <span className="sr-only">Mention {index + 1} of {mentions.length} at </span>}
               <time dateTime={new Date(shown.at).toISOString()}>{ukClock.format(shown.at)} UK</time>
             </div>

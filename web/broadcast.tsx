@@ -4,15 +4,8 @@ import type { WireProgramme } from "../src/schedule";
 import { Icon } from "./icon";
 import { LondonSkyline } from "./london-skyline";
 import { ListenButton } from "./playback";
+import { ukClock, ukDate, ukTime } from "./uk-time";
 
-const zone = "Europe/London";
-const date = new Intl.DateTimeFormat("en-GB", {
-  weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: zone,
-});
-const clock = new Intl.DateTimeFormat("en-GB", {
-  hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone: zone,
-});
-const slot = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: zone });
 const presenters = new Intl.ListFormat("en-GB", { style: "long", type: "conjunction" });
 
 function ThemeButton() {
@@ -60,8 +53,8 @@ export function Masthead({ now }: { now: number }) {
           <span>Have Your <em>Say</em></span>
         </h1>
         <time dateTime={new Date(now).toISOString()}>
-          <span>{date.format(now)}</span>
-          <b>{clock.format(now)} UK</b>
+          <span>{ukDate.format(now)}</span>
+          <b>{ukClock.format(now)} UK</b>
         </time>
         <ThemeButton />
         <ListenButton />
@@ -78,12 +71,12 @@ export function Masthead({ now }: { now: number }) {
 
 export function OnAir({ programme, next, now }: { programme?: WireProgramme; next?: WireProgramme; now: number }) {
   const source = listings[programme?.source ?? "gbnews"];
-  const times = programme && `${slot.format(Date.parse(programme.start))} – ${slot.format(Date.parse(programme.end))}`;
+  const times = programme && `${ukTime.format(Date.parse(programme.start))} – ${ukTime.format(Date.parse(programme.end))}`;
   const billing = programme && `${programme.title} ${programme.description}`.toLowerCase();
   const showPresenters = programme?.presenters.some(name => !billing?.includes(name.toLowerCase()));
   return (
     <section className="onair" aria-label="On GB News" aria-live="polite" aria-atomic="true">
-      <LondonSkyline time={slot.format(now)} />
+      <LondonSkyline time={ukTime.format(now)} />
       <div className="onair__copy">
         <div className="onair__line">
           {programme && (
@@ -110,7 +103,7 @@ export function OnAir({ programme, next, now }: { programme?: WireProgramme; nex
         {next && (
           <p className="onair__next" title={next.description || undefined}>
             <strong>Up next</strong>
-            <span>{slot.format(Date.parse(next.start))}</span>
+            <span>{ukTime.format(Date.parse(next.start))}</span>
             <span>{next.title}</span>
           </p>
         )}
@@ -118,5 +111,3 @@ export function OnAir({ programme, next, now }: { programme?: WireProgramme; nex
     </section>
   );
 }
-
-export { slot as ukTime, clock as ukClock };

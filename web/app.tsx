@@ -36,7 +36,8 @@ import { ConversationThread } from "./thread";
 import { groupThreads, matchesFilter, relatedTopics, threadMatches, topicIndex, usefulTopic } from "./threads";
 import { Constellation } from "./constellation";
 import { Icon } from "./icon";
-import { Masthead, OnAir, ukTime } from "./broadcast";
+import { Masthead, OnAir } from "./broadcast";
+import { ukTime } from "./uk-time";
 import { PlaybackProvider } from "./playback";
 import { useReadingFeed } from "./use-reading-feed";
 
